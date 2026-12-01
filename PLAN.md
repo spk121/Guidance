@@ -1324,7 +1324,9 @@ that is hard to interpret; what the compiler did not record is for
 Guile to add, not for the debugger to rebuild.  Five small
 departures were kept all the same.  They are listed here so that
 the decision can be thought over again.  Each is a few lines, and
-taking one out changes nothing else.
+taking one out changes nothing else.  What an operator needs to know
+of them is in the README, under "What Guidance shows of a paused
+program", until there is a manual; keep the two in step.
 
 - **The procedure's own `closure` variable is hidden.**  Guile
   reports it as a local of every frame: the procedure that the frame
@@ -1356,10 +1358,13 @@ taking one out changes nothing else.
   Guidance, whose compiler keeps each variable in one place,
   Guidance reads the place all the same (`optional-parameters`),
   and puts the values in the label.  Whether code is Guidance's is
-  judged from files, not known: see `compiled-by-guidance?`.  A
+  judged from files, not known (`compiled-by-guidance?`):
+  Guidance's cache must have the compiled file, no older than the
+  source, and Guile's path for compiled files must have none.  A
   wrong judgment could show a wrong value, or crash Guile when the
   value is printed.  A program that loads a compiled file by name,
-  with `load-compiled`, would be one way to it.
+  with `load-compiled`, when Guidance has compiled the same source
+  too, would be one way to it.
 
 Two more are about which position a frame is reported at, not what
 it holds: where two positions begin at one instruction Guidance
@@ -1473,6 +1478,19 @@ nothing, it asks for the position of each instruction
 
       Fixed by the low optimization level: none are listed in these
       programs.
+- [ ] **A variable that the program assigns to is not listed.**
+      Found while writing the README, not in the first review.  In
+      `(define (count-up n) (let ((seen 0)) (set! seen (+ seen n))
+      (set! n 9) (_break_) ...))` the frame is `(count-up _)` with
+      no variables: neither `seen` nor `n`.  The compiler keeps an
+      assigned variable in a box, which it puts in the variable's
+      own place, and Guile takes that store to end the variable, as
+      it does the store of a default for an optional parameter.
+      Not fixed: reading every named variable's place, as is done
+      for optional and keyword parameters, would need more care
+      than those did, since a place can be used again by another
+      variable once a `let` is left.  The README says that such
+      variables are not listed.
 - [x] **Assigning to a variable at a pause does nothing, silently.**
       `(set! n 77)` in `n-mutate.scm` prints nothing and `n` stays
       10.  This is documented, since expressions see copies, but an
