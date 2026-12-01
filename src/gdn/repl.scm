@@ -1759,12 +1759,17 @@ There is nothing to pause in there.  (_break_) entered at the prompt
 used to say \"Break at repl.scm:281\" and show Guidance's own frames.
 It does nothing.  A procedure that the expression calls is another
 matter: a _break_ in it pauses in it, as it does when the program
-calls it."
-  (or (guidance-frame? frame)
-      (and *expression-code*
-           (call-with-values (lambda () (frame-code-extent frame))
-             (lambda (start end)
-               (eqv? start *expression-code*))))))
+calls it.
+
+This is so only while an expression from the prompt is being run.  A
+program given with -c is run by the same code, and a _break_ in it is
+the program's."
+  (and (*expression?*)
+       (or (guidance-frame? frame)
+           (and *expression-code*
+                (call-with-values (lambda () (frame-code-extent frame))
+                  (lambda (start end)
+                    (eqv? start *expression-code*)))))))
 
 (define (break-in-caller)
   "Pauses the program in the caller of _break_.  This runs in the

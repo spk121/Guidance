@@ -1038,6 +1038,12 @@ programs, to debug them"))
   (check "ignored options are noted"
          (output-contains? "guidance: --no-auto-compile is ignored")))
 
+(define-test "command line: _break_ in a program given with -c pauses"
+  (run-repl (list '(run #f) '(continue #f) '(quit 0))
+            "-c" "(begin (_break_) (display (list 'went-on (+ 40 2))))")
+  (check "one pause" (= 1 (count-pauses)))
+  (check "and the program goes on" (output-contains? "(went-on 42)")))
+
 (define-test "peek: _pk_ logs on the Peek page"
   (run-repl (list '(run #f) '(eval "(_pk_ 'from-repl 7)") '(quit 0))
             (program "peek.scm"))
