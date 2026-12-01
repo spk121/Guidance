@@ -1329,6 +1329,8 @@ taking one out changes nothing else.
 - **The procedure's own `closure` variable is hidden.**  Guile
   reports it as a local of every frame: the procedure that the frame
   runs.  Guidance leaves it out (`own-closure?` in `(gdn lib)`).
+  It is told by its place, the frame's first, as well as its name,
+  so a parameter of the program's that is named `closure` is kept.
   Of the four this strays furthest from showing the frame as it is.
 - **Parameters are read at the first instruction of a body.**
   Guile counts a variable from the instruction after the one it is

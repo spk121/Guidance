@@ -766,10 +766,15 @@ information says."
             (or (assq-ref alist 'optional) '())
             (if (symbol? rest) (list rest) '()))))
 
-(define (own-closure? frame name value)
+(define (own-closure? frame name slot value)
   "True for the variable named `closure' that the compiler gives a
-procedure for itself, which is no variable of the program."
+procedure for itself, which is no variable of the program.  It is in
+the frame's first place, SLOT 0, where a call puts the procedure; a
+variable of the program can have that name, and even that value, as
+the parameter does in (define (probe closure) ...) called as (probe
+probe), but not that place."
   (and (eq? name 'closure)
+       (eqv? slot 0)
        (program? value)
        (call-with-values
            (lambda () (code-extent (frame-instruction-pointer frame)))
@@ -841,7 +846,6 @@ frame-call-representation, or #f."
          (variables '()))
     (define (add! name argument? representation value)
       (unless (or (not name)
-                  (own-closure? frame name value)
                   (find (lambda (v) (eq? (vector-ref v 0) name)) variables))
         (set! variables
           (cons (vector name argument? representation value) variables))))
@@ -851,10 +855,13 @@ frame-call-representation, or #f."
        (when (gdn-binding-readable? frame binding)
          (catch #t
            (lambda ()
-             (add! (binding-name binding)
-                   (< (binding-index binding) argument-count)
-                   (binding-representation binding)
-                   (binding-ref binding)))
+             (let ((value (binding-ref binding)))
+               (unless (own-closure? frame (binding-name binding)
+                                     (binding-slot binding) value)
+                 (add! (binding-name binding)
+                       (< (binding-index binding) argument-count)
+                       (binding-representation binding)
+                       value))))
            (lambda args #f))))
      (or (false-if-exception (frame-bindings frame top-frame?)) '()))
     ;; The required parameters, at the first instruction of the body.

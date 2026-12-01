@@ -1180,6 +1180,23 @@ marked in each, 0 for none, oldest first."
           '(quit 0)))
    (review-program "d-map.scm")))
 
+(define-test "variables: a parameter named closure is the program's"
+  (run-repl
+   (list '(eval "(define (probe closure) (_break_) (procedure? closure))")
+         '(eval "(probe probe)")
+         (checkpoint "the parameter is listed, though it holds the procedure"
+                     (lambda ()
+                       (equal? (top-frame-binding-names) '("closure")))
+                     '(eval "(list 'is (eq? closure probe))"))
+         '(continue #f)
+         '(eval "(probe 7)")
+         (checkpoint "and when it holds something else"
+                     (lambda () (equal? (top-frame-binding "closure") "7"))
+                     '(continue #f))
+         '(quit 0)))
+  (check "it can be used in an expression"
+         (output-contains? "→ (is #t)")))
+
 (define-test "step: an inner define has a frame of its own"
   (run-repl
    (list '(run #f)
