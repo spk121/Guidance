@@ -1,0 +1,51 @@
+name: Publish container package
+
+on:
+  push:
+    tags:
+      - '*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Build and verify image
+        env:
+          REPOSITORY: ${{ github.repository }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          image="ghcr.io/${REPOSITORY,,}"
+          if [ "$REF_TYPE" = tag ]; then
+            tag=$(printf '%s' "$REF_NAME" | sed -E 's/[^a-zA-Z0-9_.-]/-/g; s/^[.-]/_/; s/^(.{128}).*/\1/')
+          else
+            tag="sha-$SHA"
+          fi
+          echo "IMAGE=$image" >> "$GITHUB_ENV"
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          docker build -t "$image:$tag" -t "$image:latest" .
+          docker run --rm -i "$image:$tag" <<'EOF'
+          set -eu
+          command -v guidance
+          guidance --version
+          guile --version
+          gsettings list-schemas | grep -Fx com.lonelycactus.Guidance
+          EOF
+
+      - name: Log in to GHCR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: Push image
+        run: |
+          docker push "$IMAGE:$TAG"
+          docker push "$IMAGE:latest"

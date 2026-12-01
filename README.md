@@ -53,6 +53,21 @@ The tests need Guile.  The GUI test also needs Xvfb (`xvfb-run`) and
 Guidance and runs the tests, with and without the sanitizers, on every
 push and pull request; see `.github/workflows/build.yml`.
 
+Container image
+---------------
+
+The container package is published at `ghcr.io/spk121/guidance`.  Tag
+pushes publish the Git tag (with characters unsupported by Docker tags
+replaced by `-`) and `latest`.  A manual run publishes `sha-<commit>`
+and `latest` for the selected ref.
+
+    docker pull ghcr.io/spk121/guidance:latest
+    docker run --rm -it ghcr.io/spk121/guidance:latest
+
+The image starts a Bash shell with `guidance` and Guile on the PATH.
+Guidance is a graphical application; running its GUI also requires
+access to a display server from the container.
+
 Running
 -------
 
