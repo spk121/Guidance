@@ -1,0 +1,11 @@
+(define (make-counter)
+  (let ((count 0))
+    (lambda ()
+      (set! count (+ count 1))
+      (_break_)
+      count)))
+
+(define next (make-counter))
+(next)
+(display (next))
+(newline)

@@ -89,12 +89,18 @@ handle_info_options (int argc, char **argv)
  * differently from Guile, to keep them debuggable: see
  * %debug-compile-options in (gdn repl).  A file compiled by Guile
  * itself would hide that, so Guidance has a cache of its own, under
- * $XDG_CACHE_HOME/guidance.
+ * $XDG_CACHE_HOME/guidance/programs-O1.
  *
  * Guile works out where its cache is once, when it starts.  So the
  * variable is changed only for that long, and the program being
  * debugged, and GTK, see the value it had. */
 static char *original_cache_home = NULL;
+
+/* The cache's directory under Guidance's own.  It is named for the
+ * options that programs are compiled with, in (gdn repl), so that a
+ * file compiled with other options, by an earlier Guidance, is not
+ * used.  Change it when they change. */
+#define PROGRAM_CACHE "programs-O1"
 
 static void
 use_own_compiled_cache (void)
@@ -104,9 +110,10 @@ use_own_compiled_cache (void)
 
   original_cache_home = g_strdup (cache_home);
   if (cache_home != NULL && *cache_home != '\0')
-    own = g_build_filename (cache_home, "guidance", NULL);
+    own = g_build_filename (cache_home, "guidance", PROGRAM_CACHE, NULL);
   else
-    own = g_build_filename (g_get_home_dir (), ".cache", "guidance", NULL);
+    own = g_build_filename (g_get_home_dir (), ".cache", "guidance",
+                            PROGRAM_CACHE, NULL);
   g_setenv ("XDG_CACHE_HOME", own, TRUE);
   g_free (own);
 }

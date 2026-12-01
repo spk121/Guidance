@@ -214,9 +214,11 @@ There are a few ways to pause a program where you want to look at it.
 Breakpoints work with compiled code.  Programs run by Guidance are
 compiled automatically, as Guile does by default.
 
-Guidance compiles them, and the modules they use, with some of Guile's
-optimizations turned off, so that variables keep their names and
-stepping follows the lines as written.  It keeps what it compiles in a
+Guidance compiles them, and the modules they use, with little
+optimization, as debuggers do: at Guile's optimization level 1, and
+without partial evaluation.  So variables keep their names and stay
+visible to the end of their scope, procedures are not merged into
+their callers, and stepping follows the lines as written.  It keeps what it compiles in a
 cache of its own, `$XDG_CACHE_HOME/guidance` or `~/.cache/guidance`,
 apart from Guile's, along with Guidance's own Scheme modules, so that
 it starts quickly after the first time.  A variable bound to the result of a call becomes
@@ -265,9 +267,12 @@ Known limitations
 - Only what Guidance compiles itself is compiled for debugging.
   Modules that are installed already compiled, or found through `-C`,
   are used as they are, so their variables may show as `tmp`.
-- With some optimizations off, a program runs a little differently
-  under Guidance than under Guile, and a fault that depends on the
-  optimizer's inlining may not show.
+- With little optimization, a program runs more slowly under Guidance
+  than under Guile, and a little differently: a fault that depends on
+  the optimizer's inlining may not show, and the messages of some
+  errors are worded differently.
+- Optional and keyword parameters are not listed among a frame's
+  variables, and variables of an enclosing procedure are not either.
 - While a program runs, Guile's port procedures are its versions
   written in Scheme, and standard input is non-blocking.  A program
   that reads file descriptor 0 by other means can see "would block".

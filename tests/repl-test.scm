@@ -241,7 +241,7 @@ in the REPL thread, as the GUI does while a program runs."
          '(eval "(+ 40 2)")
          '(quit 0)))
   (check "each error is reported"
-         (output-order? "Wrong type argument" "Unbound variable: no-such-name"
+         (output-order? "Wrong type" "Unbound variable: no-such-name"
                         "said so" "out of range" "→ 42"))
   (check "error mode is not entered" (not (memq 'error (modes))))
   (check "nor announced" (not (output-contains? "Entering error mode"))))
@@ -268,7 +268,7 @@ in the REPL thread, as the GUI does while a program runs."
          '(stop #f)
          '(eval "(+ 1 1)")
          '(quit 0)))
-  (check "reports the error" (output-contains? "Wrong type argument"))
+  (check "reports the error" (output-contains? "Wrong type"))
   (check "evaluates in error mode" (output-contains? "→ 42"))
   (check "stop returns to the REPL"
          (output-order? "Stopped." "→ 2"))
@@ -357,8 +357,23 @@ in the REPL thread, as the GUI does while a program runs."
 ;; Running a program again defines its procedures again.  A trap at one
 ;; of them must go on working.
 
+(define-test "backtrace: a frame's arguments are written, not displayed"
+  (run-repl
+   ;; Every argument is used after the break; one that is not would
+   ;; be shown as _.
+   (list '(eval "(define (show-all a b c d) (_break_) (list a b c d))")
+         '(eval "(show-all \"a string\" 'a-symbol #\\c '(\"in\" a list))")
+         (checkpoint "strings are quoted and characters marked, as in the Value column"
+                     (lambda ()
+                       (equal? (top-frame-call)
+                               "(show-all\n  \"a string\"\n  a-symbol\n  #\\c\n  (\"in\" a list))"))
+                     '(continue #f))
+         '(quit 0)))
+  (check "the call returns"
+         (output-contains? "→ (\"a string\" a-symbol #\\c (\"in\" a list))")))
+
 (define (greet-trapped?)
-  (equal? (top-frame-call) "(greet\n  world)"))
+  (equal? (top-frame-call) "(greet\n  \"world\")"))
 
 (define-test "traps: a trap from the Modules page survives running again"
   (run-repl
@@ -1074,6 +1089,160 @@ marked in each, 0 for none, oldest first."
   (check "a can be used in an expression" (output-contains? "→ (a-is 7)"))
   (check "m can be used in an expression" (output-contains? "→ (m-is 12)"))
   (check "the program finishes" (output-order? "14" "done" "→ 13")))
+
+;; The small programs of the Phase 7 review, in tests/review.  Programs
+;; are compiled with little optimization, so that what the source has
+;; is there to be seen: every variable, from the line after the one
+;; that binds it to the end of its scope, under its own name.
+
+(define (review-program name)
+  (string-append *test-dir* "/review/" name))
+
+(define (steps n action)
+  "N inputs of ACTION."
+  (map (lambda (i) (list action #f)) (iota n)))
+
+(define (top-frame-bindings names)
+  "The printed values of the bindings NAMES in the innermost frame."
+  (map top-frame-binding names))
+
+(define-test "variables: those of a let*, one bound to a constant among them"
+  (run-repl
+   (append
+    (list '(run #f))
+    (steps 3 'step)
+    (list (checkpoint "at line 5, base is 12"
+                      (lambda () (and (equal? (top-frame-line) 5)
+                                      (equal? (top-frame-binding "base") "12")))
+                      '(step #f)))
+    (steps 1 'step)
+    (list (checkpoint "at line 7 all five are shown"
+                      (lambda ()
+                        (and (equal? (top-frame-line) 7)
+                             (equal? (top-frame-bindings
+                                      '("w" "h" "base" "border" "total"))
+                                     '("3" "4" "12" "2" "14"))))
+                      '(eval "(list 'all base border total)"))
+          '(continue #f)
+          '(quit 0)))
+   (review-program "a-let.scm"))
+  (check "they can be used in an expression"
+         (output-contains? "→ (all 12 2 14)")))
+
+(define-test "variables: a parameter is shown after its last use"
+  (run-repl
+   (list '(run #f)
+         (checkpoint "n is 0 at the break in the base case"
+                     (lambda () (and (equal? (top-frame-line) 4)
+                                     (equal? (top-frame-call) "(fact\n  0)")
+                                     (equal? (top-frame-binding "n") "0")))
+                     '(continue #f))
+         '(quit 0))
+   (review-program "b-fact.scm")))
+
+(define-test "variables: parameters on entry, and those of a named let"
+  (run-repl
+   (append
+    (list '(run #f))
+    (steps 2 'step-into)
+    (list (checkpoint "n is 3 on entering sum-to"
+                      (lambda () (and (equal? (top-frame-line) 1)
+                                      (equal? (top-frame-binding "n") "3")))
+                      '(step-into #f)))
+    (steps 3 'step-into)
+    (list (checkpoint "i and acc are shown in the loop, at line 6"
+                      (lambda () (and (equal? (top-frame-line) 6)
+                                      (equal? (top-frame-bindings '("i" "acc"))
+                                              '("1" "0"))))
+                      '(step-into #f))
+          (checkpoint "and at line 7"
+                      (lambda () (and (equal? (top-frame-line) 7)
+                                      (equal? (top-frame-bindings '("i" "acc"))
+                                              '("1" "0"))))
+                      '(continue #f))
+          '(quit 0)))
+   (review-program "c-loop.scm")))
+
+(define-test "variables: the parameter of a lambda"
+  (run-repl
+   (append
+    (list '(run #f))
+    (steps 1 'step)
+    (steps 2 'step-into)
+    (list (checkpoint "lst is shown in squares"
+                      (lambda () (equal? (top-frame-binding "lst") "(1 2 3)"))
+                      '(step-into #f)))
+    (steps 1 'step-into)
+    (list (checkpoint "x is 1 in the lambda"
+                      (lambda () (and (equal? (top-frame-line) 2)
+                                      (equal? (top-frame-binding "x") "1")))
+                      '(continue #f))
+          '(quit 0)))
+   (review-program "d-map.scm")))
+
+(define-test "variables: a parameter named closure is the program's"
+  (run-repl
+   (list '(eval "(define (probe closure) (_break_) (procedure? closure))")
+         '(eval "(probe probe)")
+         (checkpoint "the parameter is listed, though it holds the procedure"
+                     (lambda ()
+                       (equal? (top-frame-binding-names) '("closure")))
+                     '(eval "(list 'is (eq? closure probe))"))
+         '(continue #f)
+         '(eval "(probe 7)")
+         (checkpoint "and when it holds something else"
+                     (lambda () (equal? (top-frame-binding "closure") "7"))
+                     '(continue #f))
+         '(quit 0)))
+  (check "it can be used in an expression"
+         (output-contains? "→ (is #t)")))
+
+(define-test "step: an inner define has a frame of its own"
+  (run-repl
+   (list '(run #f)
+         (checkpoint "the break is in inner, with k"
+                     (lambda () (and (equal? (top-frame-call) "(inner\n  5)")
+                                     (equal? (top-frame-binding "k") "5")))
+                     '(step-out #f))
+         '(continue #f)
+         '(quit 0))
+   (review-program "p-inner.scm"))
+  (check "step-out returns from inner"
+         (output-contains? "Returned from inner with 10")))
+
+(define-test "step: the lines of a file's top level, each once"
+  (run-repl
+   (append (list '(run #f)) (steps 13 'step) (list '(quit 0)))
+   (review-program "k-toplevel.scm"))
+  (check "steps go from line to line, and breaks pause too"
+         (output-order? "Break at k-toplevel.scm:3"
+                        "Step to k-toplevel.scm:4"
+                        "Step to k-toplevel.scm:5"
+                        "Step to k-toplevel.scm:6"
+                        "Break at k-toplevel.scm:6"
+                        "Step to k-toplevel.scm:7"
+                        "Break at k-toplevel.scm:7"
+                        "Step to k-toplevel.scm:8"
+                        "Step to k-toplevel.scm:9"
+                        "Step to k-toplevel.scm:10"
+                        "Break at k-toplevel.scm:10"
+                        "Step to k-toplevel.scm:11"
+                        "Step to k-toplevel.scm:12"))
+  (check "a step that a break interrupts does not pause again later"
+         (and (= 1 (count-occurrences "Step to k-toplevel.scm:7"))
+              (= 1 (count-occurrences "Step to k-toplevel.scm:8"))
+              (= 1 (count-occurrences "Step to k-toplevel.scm:9")))))
+
+(define-test "step: a cond is stepped clause by clause"
+  (run-repl
+   (append (list '(run #f)) (steps 3 'step)
+           (list '(continue #f) '(continue #f) '(continue #f) '(quit 0)))
+   (review-program "l-cond.scm"))
+  (check "from the test to the clause's value"
+         (output-order? "Break at l-cond.scm:2" "Step to l-cond.scm:4"
+                        "Step to l-cond.scm:5"))
+  (check "without going back up to the line of the cond"
+         (not (output-contains? "Step to l-cond.scm:3"))))
 
 ;; The operator must always be able to stop: an expression of their own
 ;; that does not finish, and a program that waits for input.
