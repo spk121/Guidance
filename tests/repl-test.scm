@@ -1316,6 +1316,35 @@ marked in each, 0 for none, oldest first."
   (check "they can be used in an expression"
          (output-contains? "→ (all \"Ann\" \"Hello\" \"!\" ())")))
 
+(define-test "variables: keywords that a procedure allows but does not name"
+  (define dir (string-append (or (getenv "TMPDIR") "/tmp")
+                             "/guidance-test-" (number->string (getpid))))
+  (define file (string-append dir "/other-keys.scm"))
+  (unless (file-exists? dir) (mkdir dir))
+  (call-with-output-file file
+    (lambda (port)
+      (write '(define* (tagged name #:key (size 1) #:allow-other-keys
+                               #:rest all)
+                (_break_)
+                (list name size all))
+             port)
+      (write '(begin (display (tagged 'box #:size 3 #:extra 2)) (newline))
+             port)))
+  (run-repl
+   (list '(run #f)
+         (checkpoint "the label keeps them, and has the named one once"
+                     (lambda ()
+                       (equal? (top-frame-call)
+                               "(tagged\n  box\n  #:size\n  3\n  \
+#:extra\n  2)"))
+                     '(continue #f))
+         '(quit 0))
+   file)
+  (delete-file file)
+  (rmdir dir)
+  (check "the program runs to its end"
+         (output-contains? "(box 3 (#:size 3 #:extra 2))")))
+
 (define-test "variables: a module compiled elsewhere is shown as Guile has it"
   ;; Optional and keyword parameters are read from their places only
   ;; in code that Guidance compiled.  A module found already compiled,

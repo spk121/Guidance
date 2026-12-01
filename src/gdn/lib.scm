@@ -1047,15 +1047,23 @@ rest."
                                             '()))))
                 (cond
                  ;; The rest, as the tail of the list.  Where there
-                 ;; are keywords, the rest is those same arguments
-                 ;; over again, and is left off.
+                 ;; are keywords, the rest holds those same arguments
+                 ;; over again; they are left out of it, and what
+                 ;; else it holds, such as keywords that the
+                 ;; procedure allows but does not name, is kept.
                  ((not (pair? arguments))
                   (let ((value (value-of (and (symbol? rest) rest)
                                          arguments)))
-                    (cond
-                     ((not (list? value)) arguments)
-                     ((pair? keywords) '())
-                     (else value))))
+                    (if (list? value)
+                        (let drop ((rest value))
+                          (cond
+                           ((null? rest) '())
+                           ((and (keyword? (car rest))
+                                 (pair? (cdr rest))
+                                 (assq (car rest) keywords))
+                            (drop (cddr rest)))
+                           (else (cons (car rest) (drop (cdr rest))))))
+                        arguments)))
                  ((pair? names)
                   (cons (value-of (car names) (car arguments))
                         (loop (cdr arguments) (cdr names))))
