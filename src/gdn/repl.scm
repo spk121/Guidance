@@ -393,6 +393,43 @@ values."
         (false-if-exception
          (frame-call-representation frame #:top-frame? top-frame?)))))
 
+;; The local variables that the expression being evaluated at a pause
+;; assigns to, by name; see say-assigned-copies.
+(define *assigned-copies* '())
+
+(define (assigned-names forms names)
+  "Those of NAMES that FORMS assign to with set!, each once, in the
+order met.  This looks at the forms as they were read: an assignment
+that a macro makes is not seen, and one to a variable of the same name
+that the expression binds for itself is taken for one to the copy."
+  (let ((found '()))
+    (let walk ((form forms))
+      (when (pair? form)
+        (cond
+         ((eq? (car form) 'quote) #f)
+         (else
+          (when (and (eq? (car form) 'set!)
+                     (pair? (cdr form))
+                     (memq (cadr form) names)
+                     (not (memq (cadr form) found)))
+            (set! found (cons (cadr form) found)))
+          (walk (car form))
+          (walk (cdr form))))))
+    (reverse found)))
+
+(define (say-assigned-copies)
+  "Tells the operator that the local variables they have just assigned
+to are copies, so that the program has not changed; nothing else
+would.  Not said if *repl-verbosity* is below 1."
+  (let ((names *assigned-copies*))
+    (set! *assigned-copies* '())
+    (when (and (pair? names) (>= *repl-verbosity* 1))
+      (say "~&;; ~{~a~^, ~} ~a here: set! has not changed the \
+program's ~a.~%"
+           names
+           (if (null? (cdr names)) "is a copy" "are copies")
+           (if (null? (cdr names)) "variable" "variables")))))
+
 (define (eval-in-frame str frame top-frame?)
   "Evaluates the expressions in STR with the local variables of FRAME
 in scope.  The variables are copies: assigning to them does not change
@@ -438,7 +475,8 @@ scope.  Errors are reported, but do not change the mode."
                     (lambda () (eval-in-frame str frame top?))))))
             print-return-values)))
       (lambda (k)
-        (say "~&The expression was stopped.~%")))))
+        (say "~&The expression was stopped.~%")))
+    (say-assigned-copies)))
 
 (define (refresh-modules!)
   "Sends the module list to the GUI, if it has changed."
@@ -1067,7 +1105,6 @@ program until they press Stop."
   ;; while the program is paused.  Error mode never resumes the
   ;; program, so the trace level need not be restored.
   (set-vm-trace-level! 0)
-  (set! *left-error-mode?* #t)
   (parameterize ((*paused* #t))
     (error-mode-loop key args)))
 
@@ -1085,6 +1122,9 @@ program until they press Stop."
   (gdn-update-backtrace! *gdn-backtrace-view* frames)
   (say "~&Entering error mode.  The Backtrace page shows the stack.~%")
   (say "When ready, press the Stop button to return to the REPL.~%")
+  ;; Here is where it applies: the stack is on show, and the operator
+  ;; is about to look into it.
+  (say-variables-notice)
   (let loop ()
     (refresh-views!)
     (show-prompt "error>")
@@ -1104,7 +1144,6 @@ program until they press Stop."
   "Error mode for an error whose stack is gone, though the Backtrace
 page still shows it.  Expressions are evaluated at the top level."
   (set-vm-trace-level! 0)
-  (set! *left-error-mode?* #t)
   (set! *selected-frame* 0)
   (parameterize ((*paused* #t)
                  (*pause-frames* '())
@@ -1772,10 +1811,6 @@ that one.~%"))
 ;; yet: it is here so that something can.
 (define *repl-verbosity* 1)
 
-;; True from the time error mode is entered until the notice has been
-;; given again at the REPL prompt.
-(define *left-error-mode?* #f)
-
 (define (say-variables-notice)
   "Tells the operator what an expression entered at a pause works on.
 
@@ -1788,7 +1823,9 @@ variables are not copied, and neither is what a value holds, so those
 can be changed.
 
 This is said when a session starts, and again each time error mode is
-left for the REPL prompt, unless *repl-verbosity* is below 1."
+entered with the stack on show, unless *repl-verbosity* is below 1.
+And an operator who assigns to a copy all the same is told of that
+one; see say-assigned-copies."
   (when (>= *repl-verbosity* 1)
     (say ";; While the program is paused, expressions entered here see \
 copies of the local variables of the procedure it is paused in.~%")
@@ -1816,9 +1853,6 @@ command arrives.  Returns the exit status."
   (let loop ()
     (gdn-set-input-mode! *gdn-application-window* 'repl)
     (refresh-views!)
-    (when *left-error-mode?*
-      (set! *left-error-mode?* #f)
-      (say-variables-notice))
     (show-prompt "repl>")
     (let* ((input (get-user-input))
            (action (car input))

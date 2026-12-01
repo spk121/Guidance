@@ -290,10 +290,11 @@ in the REPL thread, as the GUI does while a program runs."
   (check "evaluates in error mode" (output-contains? "→ 42"))
   (check "stop returns to the REPL"
          (output-order? "Stopped." "→ 2"))
-  (check "the notice about variables is given again on leaving error mode"
+  (check "the notice about variables is given again on entering error mode"
          (and (= 2 (count-occurrences ";; While the program is paused"))
-              (output-order? "Stopped." ";; While the program is paused"
-                             "→ 2")))
+              (output-order? "Entering error mode"
+                             ";; While the program is paused"
+                             "→ 42" "Stopped." "→ 2")))
   (check "modes go run and repl for the definition, then run, error, repl"
          (equal? (take (modes) 6) '(repl run repl run error repl))))
 
@@ -909,6 +910,10 @@ INPUT."
    (list '(run #f)
          '(eval "(set! n 77)")
          '(eval "(list 'n-is n)")
+         ;; Not assignments to a copy: a quoted form, and a name that
+         ;; is not there, which is reported once.
+         '(eval "(list 'quoted '(set! n 5))")
+         '(eval "no-such-local")
          '(eval "(set! total 50)")
          '(eval "(vector-set! box 0 'changed)")
          '(continue #f)
@@ -918,6 +923,15 @@ INPUT."
   (rmdir dir)
   (check "a local variable is a copy: the next expression has the old value"
          (output-contains? "→ (n-is 1)"))
+  (check "the operator is told so on assigning to it, and only then"
+         (and (output-order?
+               ";; n is a copy here: set! has not changed the program's \
+variable."
+               "→ (n-is 1)")
+              (= 1 (count-occurrences "is a copy here"))))
+  (check "an unbound name at a pause is reported once, with no warning"
+         (and (= 1 (count-occurrences "no-such-local"))
+              (not (output-contains? "possibly unbound"))))
   (check "the program keeps its own; top-level variables and contents change"
          (output-contains? "(program-has 1 50 #(changed 2))"))
   (check "no notice in a run without error mode, after the welcome's"
