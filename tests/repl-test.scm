@@ -1155,10 +1155,11 @@ marked in each, 0 for none, oldest first."
                                       (equal? (top-frame-bindings '("i" "acc"))
                                               '("1" "0"))))
                       '(step-into #f))
-          (checkpoint "and at line 7"
+          (checkpoint "and at line 7, with n of sum-to"
                       (lambda () (and (equal? (top-frame-line) 7)
-                                      (equal? (top-frame-bindings '("i" "acc"))
-                                              '("1" "0"))))
+                                      (equal? (top-frame-bindings
+                                               '("i" "acc" "n"))
+                                              '("1" "0" "3"))))
                       '(continue #f))
           '(quit 0)))
    (review-program "c-loop.scm")))
@@ -1179,6 +1180,43 @@ marked in each, 0 for none, oldest first."
                       '(continue #f))
           '(quit 0)))
    (review-program "d-map.scm")))
+
+(define-test "variables: those of an enclosing procedure"
+  (run-repl
+   (list '(run #f)
+         (checkpoint "in the lambda: its own, and owner and deposit"
+                     (lambda ()
+                       (and (equal? (top-frame-line) 12)
+                            (equal? (top-frame-bindings
+                                     '("amount" "note" "owner"))
+                                    '("5" "\"for Ann\"" "\"Ann\""))
+                            (member "deposit" (top-frame-binding-names))
+                            ;; balance is not used there, so not held.
+                            (not (top-frame-binding "balance"))))
+                     '(eval "(list 'sees owner note)"))
+         '(continue #f)
+         (checkpoint "in deposit: balance, after it was assigned to"
+                     (lambda ()
+                       (and (equal? (top-frame-line) 8)
+                            (equal? (top-frame-bindings '("amount" "balance"))
+                                    '("5" "105"))))
+                     '(continue #f))
+         '(quit 0))
+   (program "enclosing.scm"))
+  (check "they can be used in an expression"
+         (output-contains? "→ (sees \"Ann\" \"for Ann\")")))
+
+(define-test "variables: a counter's count, as it changes"
+  (run-repl
+   (list '(run #f)
+         (checkpoint "count is 1 in the first call"
+                     (lambda () (equal? (top-frame-binding "count") "1"))
+                     '(continue #f))
+         (checkpoint "and 2 in the second"
+                     (lambda () (equal? (top-frame-binding "count") "2"))
+                     '(continue #f))
+         '(quit 0))
+   (review-program "h-closure.scm")))
 
 (define-test "step: an inner define has a frame of its own"
   (run-repl

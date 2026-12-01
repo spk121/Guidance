@@ -1364,13 +1364,43 @@ have to follow the options chosen.
       its own, `(loop 1 0)`, with `i` and `acc` at every line.  `n`,
       which belongs to `sum-to`, is not seen from inside the loop:
       that is the next item.
-- [ ] **Variables of an enclosing procedure cannot be seen.**  At the
+- [x] **Variables of an enclosing procedure cannot be seen.**  At the
       `_break_` inside the counter of `h-closure.scm`, `count` is not
       listed and is unbound in expressions.  The list shows only
       `closure`, the procedure itself, as an "argument".
 
       Unchanged at the low optimization level, except that `closure`
       is no longer listed.
+
+      Fixed.  A procedure made inside another holds the values of
+      the outer variables that it uses in its procedure object, in
+      the order in which the compiler met them, and Guile records
+      no names for them.  Guidance works the names out again
+      (`frame-closure-variables` in `(gdn lib)`): it reads the
+      source file, expands and prepares each form as the compiler
+      did, and asks the compiler's own analysis, `split-closures`,
+      what each procedure takes from outside.  A frame's procedure
+      is found there by the line and column it starts at.  A
+      variable that is assigned to is kept in a box, and its value
+      is taken out.  So `count` is 1 and then 2 in `h-closure.scm`,
+      and `n` is listed in the loop of `c-loop.scm`.
+
+      Nothing is shown unless the match is certain: the code must
+      be from Guidance's cache and no older than its source, with
+      no file compiled elsewhere in Guile's path for it; one
+      procedure only may start at that line and column; and it must
+      take as many variables as the procedure object holds.
+
+      Limits: only the outer variables that the procedure uses are
+      held, so only those are shown; a procedure entered at the
+      prompt has no file to read; expanding a file runs its macros
+      and `eval-when` forms again, once, at the first pause in such
+      a procedure; and `split-closures` is not part of Guile's
+      documented interface, so another version of Guile may need
+      this revisited.  If it is missing, nothing is shown.
+
+      Tests: `tests/programs/enclosing.scm`, with an inner `define`
+      and a returned `lambda`; the counter; and `n` in the loop.
 - [ ] **Optional and keyword parameters are not shown.**  In
       `m-args.scm`, `(greet name #:optional (greeting "Hello") #:key
       (punct "!") #:rest more)` lists `name` and `more` only, and the
