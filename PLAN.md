@@ -1473,11 +1473,25 @@ nothing, it asks for the position of each instruction
 
       Fixed by the low optimization level: none are listed in these
       programs.
-- [ ] **Assigning to a variable at a pause does nothing, silently.**
+- [x] **Assigning to a variable at a pause does nothing, silently.**
       `(set! n 77)` in `n-mutate.scm` prints nothing and `n` stays
       10.  This is documented, since expressions see copies, but an
       operator who tries it is not told.  `vector-set!` and
       `string-set!` on the same pause do change the program's data.
+
+      Dealt with by saying so, heavily but where it will be seen.
+      The Terminal prints a notice when a session starts, and again
+      each time error mode is left for the `repl>` prompt
+      (`say-variables-notice` in `(gdn repl)`): at a pause,
+      expressions see copies of the paused procedure's local
+      variables; assigning to one changes neither the program nor
+      the next expression; top-level variables and the contents of
+      vectors, strings and other objects are the program's own and
+      do change.  A test checks each of those three statements.
+
+      The notice is given when `*repl-verbosity*` is 1 or more.  It
+      is 1, and nothing changes it yet.  For later: a way in the
+      window to set the verbosity.
 - [x] **The frame label shows strings without quotes.**
       `(greet Bob ...)` for `(greet "Bob")`, where the Value column
       has `"Bob"`.

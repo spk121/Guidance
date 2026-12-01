@@ -206,6 +206,12 @@ in the REPL thread, as the GUI does while a program runs."
     (check "the welcome names _break_ and _pk_"
            (output-order? "Welcome to Guidance" "(_break_) pauses it"
                           "(_pk_ value ...) logs values on the Peek page"))
+    (check "the welcome says once what an expression can change"
+           (and (output-order? "Welcome to Guidance"
+                               ";; While the program is paused"
+                               "copies of the local variables"
+                               ";; Assigning to one with set!")
+                (= 1 (count-occurrences ";; While the program is paused"))))
     (check "prints a value" (output-contains? "→ 3"))
     (check "definitions persist and multiple values print"
            (output-order? "→ 20" "→ two"))
@@ -284,6 +290,10 @@ in the REPL thread, as the GUI does while a program runs."
   (check "evaluates in error mode" (output-contains? "→ 42"))
   (check "stop returns to the REPL"
          (output-order? "Stopped." "→ 2"))
+  (check "the notice about variables is given again on leaving error mode"
+         (and (= 2 (count-occurrences ";; While the program is paused"))
+              (output-order? "Stopped." ";; While the program is paused"
+                             "→ 2")))
   (check "modes go run and repl for the definition, then run, error, repl"
          (equal? (take (modes) 6) '(repl run repl run error repl))))
 
@@ -879,6 +889,39 @@ INPUT."
   (check "definitions are made at the top level"
          (output-contains? "→ yes"))
   (check "the program finishes" (output-contains? "(7 12)")))
+
+(define-test "eval: what an expression at a pause can change, as the notice says"
+  (define dir (string-append (or (getenv "TMPDIR") "/tmp")
+                             "/guidance-test-" (number->string (getpid))))
+  (define file (string-append dir "/assign.scm"))
+  (unless (file-exists? dir) (mkdir dir))
+  (call-with-output-file file
+    (lambda (port)
+      (write '(define total 5) port)
+      (write '(define box (vector 1 2)) port)
+      (write '(define (show n)
+                (_break_)
+                (display (list 'program-has n total box))
+                (newline))
+             port)
+      (write '(show 1) port)))
+  (run-repl
+   (list '(run #f)
+         '(eval "(set! n 77)")
+         '(eval "(list 'n-is n)")
+         '(eval "(set! total 50)")
+         '(eval "(vector-set! box 0 'changed)")
+         '(continue #f)
+         '(quit 0))
+   file)
+  (delete-file file)
+  (rmdir dir)
+  (check "a local variable is a copy: the next expression has the old value"
+         (output-contains? "→ (n-is 1)"))
+  (check "the program keeps its own; top-level variables and contents change"
+         (output-contains? "(program-has 1 50 #(changed 2))"))
+  (check "no notice in a run without error mode, after the welcome's"
+         (= 1 (count-occurrences ";; While the program is paused"))))
 
 (define-test "eval: local variables in error mode"
   (run-repl

@@ -1060,6 +1060,7 @@ program until they press Stop."
   ;; while the program is paused.  Error mode never resumes the
   ;; program, so the trace level need not be restored.
   (set-vm-trace-level! 0)
+  (set! *left-error-mode?* #t)
   (parameterize ((*paused* #t))
     (error-mode-loop key args)))
 
@@ -1096,6 +1097,7 @@ program until they press Stop."
   "Error mode for an error whose stack is gone, though the Backtrace
 page still shows it.  Expressions are evaluated at the top level."
   (set-vm-trace-level! 0)
+  (set! *left-error-mode?* #t)
   (set! *selected-frame* 0)
   (parameterize ((*paused* #t)
                  (*pause-frames* '())
@@ -1757,6 +1759,37 @@ that one.~%"))
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; EVAL MODE
 
+;; How much the REPL says of its own accord.  At 1, it reminds the
+;; operator of what an expression can and cannot change; see
+;; say-variables-notice.  Below 1, it does not.  Nothing changes this
+;; yet: it is here so that something can.
+(define *repl-verbosity* 1)
+
+;; True from the time error mode is entered until the notice has been
+;; given again at the REPL prompt.
+(define *left-error-mode?* #f)
+
+(define (say-variables-notice)
+  "Tells the operator what an expression entered at a pause works on.
+
+While the program is paused, an expression sees the local variables of
+the selected frame as copies, made afresh for each expression.  So
+(set! n 77) changes nothing: not the program, which goes on with its
+own n, and not the next expression either.  It also says nothing, and
+an operator who tries it could think it had worked.  Top-level
+variables are not copied, and neither is what a value holds, so those
+can be changed.
+
+This is said when a session starts, and again each time error mode is
+left for the REPL prompt, unless *repl-verbosity* is below 1."
+  (when (>= *repl-verbosity* 1)
+    (say ";; While the program is paused, expressions entered here see \
+copies of the local variables of the procedure it is paused in.~%")
+    (say ";; Assigning to one with set! changes neither the program nor \
+the next expression.  Top-level variables, and the contents of \
+vectors, strings and other objects, are the program's own, and \
+changing them does change the program.~%")))
+
 (define (repl-welcome)
   "A friendly welcome message printed to the console."
   (say "Welcome to Guidance, an alternative Guile REPL.~%")
@@ -1767,6 +1800,7 @@ that one.~%"))
 (_pk_ value ...) logs values on the Peek page.~%")
   (when (program-name)
     (say "Press Run (F5) to run ~a.~%" (program-name)))
+  (say-variables-notice)
   (say "~%"))
 
 (define (repl-loop)
@@ -1775,6 +1809,9 @@ command arrives.  Returns the exit status."
   (let loop ()
     (gdn-set-input-mode! *gdn-application-window* 'repl)
     (refresh-views!)
+    (when *left-error-mode?*
+      (set! *left-error-mode?* #f)
+      (say-variables-notice))
     (show-prompt "repl>")
     (let* ((input (get-user-input))
            (action (car input))
