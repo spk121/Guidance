@@ -1517,6 +1517,27 @@ add-step-trap!."
                   (lambda (f) (when (program? f) (handler f #f)))))))
    step-handler))
 
+(define (frame-description frame)
+  "What to call the procedure that FRAME runs, in a message: its name;
+or, if it has none, \"the top level of FILE\" for the outermost frame
+of those the program is paused in, and \"the procedure at FILE:LINE\",
+where it begins, for any other."
+  (or (and=> (false-if-exception (frame-procedure-name frame))
+             (lambda (name) (format #f "~a" name)))
+      (false-if-exception
+       (let* ((start (frame-code-extent frame))
+              (sources (if start (gdn-code-sources start) '()))
+              (file (and (pair? sources) (source-file (car sources))))
+              (frames (*pause-frames*))
+              (outermost (and (pair? frames) (last frames))))
+         (and (string? file)
+              (if (and outermost
+                       (= (frame-address frame) (frame-address outermost)))
+                  (format #f "the top level of ~a" (basename file))
+                  (format #f "the procedure at ~a:~a" (basename file)
+                          (1+ (source-line (car sources))))))))
+      "the procedure"))
+
 (define (add-step-out-trap! frame)
   "Pauses the program in FRAME's caller, when FRAME returns.
 
@@ -1524,7 +1545,7 @@ The caller may not be the program's: it is in Guile's libraries if
 FRAME was called by, say, `map', or by `load' as the last thing in its
 file.  Then the return is reported, and the program pauses at the next
 line of its own that it reaches, if it reaches one."
-  (let ((name (or (frame-procedure-name frame) "the procedure"))
+  (let ((name (frame-description frame))
         (internal? (guile-internal-frame? frame)))
     (add-ephemeral-trap!
      (lambda (handler)
@@ -1536,7 +1557,10 @@ line of its own that it reaches, if it reaches one."
                           '()))
               (message (format #f "Returned from ~a~a"
                                name
-                               (if (null? values)
+                               ;; Nothing, or nothing worth showing,
+                               ;; as from a file's top level.
+                               (if (or (null? values)
+                                       (equal? values (list *unspecified*)))
                                    ""
                                    (format #f " with ~{~s~^, ~}" values)))))
          (if (and caller (step-frame? caller internal?))

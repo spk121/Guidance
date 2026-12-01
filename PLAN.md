@@ -1459,9 +1459,14 @@ nothing, it asks for the position of each instruction
       (`format-call` in `(gdn lib)`), so strings have their quotes
       and characters their `#\`.  A REPL test checks a string, a
       symbol, a character, and a list.
-- [ ] **An unbound name in an expression is reported twice.**
+- [x] **An unbound name in an expression is reported twice.**
       ";;; <unknown-location>: warning: possibly unbound variable
       `base'" and then "Unbound variable: base".
+
+      Fixed: an expression that is run at once is compiled without
+      the unbound-variable warning (`%expression-warnings` in `(gdn
+      repl)`); the other warnings stay, and a definition keeps this
+      one.
 
 #### Where it pauses, and what it says
 
@@ -1476,8 +1481,13 @@ nothing, it asks for the position of each instruction
       line 2 is logged as "e-peek.scm:3", where `f` is called.  A
       `_pk_` that ends a lambda called by `map` or `for-each` is
       logged with no location (`d-map.scm`, `e-peek.scm`).
-- [ ] **`(_break_)` entered at the prompt pauses inside Guidance.**
+- [x] **`(_break_)` entered at the prompt pauses inside Guidance.**
       It says "Break at repl.scm:281" and shows `break>`.
+
+      Fixed: it does nothing.  A `_break_` whose caller is the
+      operator's expression, or the code of Guidance that runs it,
+      is passed over (`prompt-frame?`).  In a procedure that the
+      expression calls it pauses, as before.
 - [ ] **A line breakpoint in a loop pauses twice in one pass.**  A
       breakpoint on line 7 of `c-loop.scm`, whose loop runs three
       times, paused four times: twice between the second and third
@@ -1515,8 +1525,13 @@ nothing, it asks for the position of each instruction
 
       Fixed by the low optimization level: the frame is `(inner 5)`
       with `k`, and Step Out says "Returned from inner with 10".
-- [ ] **"Returned from the procedure".**  Step Out of an anonymous
+- [x] **"Returned from the procedure".**  Step Out of an anonymous
       procedure, or of the file's top level, names nothing.
+
+      Fixed: "Returned from the procedure at h-closure.scm:3 with
+      1", the line where it begins, and "Returned from the top level
+      of p-inner.scm" (`frame-description`).  A lone unspecified
+      value is no longer shown.
 
 #### Checked and working on these programs
 

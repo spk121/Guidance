@@ -1358,6 +1358,23 @@ marked in each, 0 for none, oldest first."
   (check "no pause after the break" (equal? (count-pauses) 1))
   (check "never pauses outside the program" (stays-in-program?)))
 
+(define-test "step: step-out says what was returned from, named or not"
+  (run-repl
+   (list '(run #f) '(step-out #f) '(continue #f) '(continue #f) '(quit 0))
+   (review-program "h-closure.scm"))
+  (check "a procedure without a name is told by where it begins"
+         (output-contains?
+          "Returned from the procedure at h-closure.scm:3 with 1"))
+  (run-repl
+   (list '(run #f) '(step-out #f) '(step-out #f) '(step-out #f) '(quit 0))
+   (review-program "p-inner.scm"))
+  (check "a named procedure by its name, and the top level as such"
+         (output-order? "Returned from inner with 10"
+                        "Returned from outer with 11"
+                        "Returned from the top level of p-inner.scm"))
+  (check "with no value shown where there is none to speak of"
+         (not (output-contains? "#<unspecified>"))))
+
 (define-test "step: stepping past the last line ends the program"
   (run-repl
    (list '(run #f)
