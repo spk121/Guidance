@@ -846,11 +846,13 @@ REPRESENTATION)."
 ;; and what is there may not be a Scheme value at all; printing that
 ;; can crash Guile.  Nothing in a procedure says which compiler made
 ;; it.  But Guidance compiles what it loads, the program and its
-;; modules, so the only code of the program's that it did not compile
-;; is what Guile found already compiled, in its path for compiled
-;; files.  Parameters are read this way only where no such file
-;; exists for the frame's source file, and never in Guile's own
-;; files or in code that has no file.
+;; modules, and keeps the result in a cache of its own.  Parameters
+;; are read this way only where that cache has the compiled file for
+;; the frame's source file, and Guile's path for compiled files, which
+;; Guile looks in first, has none; never in Guile's own files or in
+;; code that has no file.  This is evidence, not proof: a program
+;; that loads a compiled file by name, with load-compiled, when
+;; Guidance has also compiled the same source, would pass.
 ;;
 ;; A parameter that was not given, whose default is not stored yet,
 ;; holds Guile's mark for "undefined", which is not a value to show.
@@ -875,15 +877,36 @@ relative to Guile's path for source files."
            %load-path)
       (found? file)))
 
+(define (in-own-cache? file)
+  "True if Guidance's cache of compiled files has one for the source
+file FILE, named as debugging information names it, that is no older
+than the source."
+  (let ((path (cond
+               ((and (absolute-file-name? file) (file-exists? file))
+                (canonicalize-path file))
+               ((search-path %load-path file) => canonicalize-path)
+               (else #f))))
+    (and path
+         (let ((cached (string-append %compile-fallback-path path ".go")))
+           (and (file-exists? cached)
+                (>= (stat:mtime (stat cached)) (stat:mtime (stat path))))))))
+
 (define (compiled-by-guidance? frame)
   "True if the code that FRAME runs was compiled by Guidance, as far
-as can be told: it has a source file, not one of Guile's, for which
-Guile has no compiled file of its own to load instead."
+as can be told.  Its source file must be named, and not be one of
+Guile's; Guidance's own cache, which holds only what Guidance
+compiled, must have the compiled file for it, no older than the
+source; and Guile must have no compiled file of its own to load
+instead.  If any of this cannot be found out, the answer is no."
   (let* ((source (false-if-exception (frame-source frame)))
          (file (and source (source:file source))))
     (and (string? file)
          (not (guile-internal-file? file))
-         (not (false-if-exception (compiled-elsewhere? file))))))
+         (catch #t
+           (lambda ()
+             (and (in-own-cache? file)
+                  (not (compiled-elsewhere? file))))
+           (lambda args #f)))))
 
 ;; The low bits of the word that Guile keeps in the place of an
 ;; optional or keyword parameter that was not given: SCM_UNDEFINED.
