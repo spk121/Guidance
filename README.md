@@ -239,6 +239,76 @@ rather than the terminal.
 
 logs `foo.scm:2: (double 21)` when called with 21.
 
+What Guidance shows of a paused program
+---------------------------------------
+
+Guidance shows the stack as Guile has it.  What Guile's compiler does
+not record, Guidance does not work out again, so some things that the
+source has are not on the Backtrace page:
+
+- A variable appears one line after the line that binds it.
+- A procedure made inside another, such as the body of a named `let`
+  or a `lambda` that a procedure returns, does not list the variables
+  of the procedure around it, though it can use them.
+- A local variable or parameter that the program assigns to with
+  `set!` is not listed at all.
+
+In a few places Guidance does depart from what Guile reports, to make
+a frame easier to read:
+
+- **The procedure itself is not listed.**  Guile gives every frame a
+  variable named `closure`, holding the procedure that the frame
+  runs.  Guidance leaves it out.  A variable of your own that is
+  named `closure` is kept.
+- **Arguments are shown from a procedure's first line.**  On entering
+  a procedure and at its first line, Guile does not yet count the
+  parameters as defined.  Guidance shows them there.
+- **Optional and keyword parameters are shown.**  Guile stops
+  reporting these once a default may have been stored, and labels
+  the frame `(greet "Ann" _ #:punct _ . _)`.  Guidance reads them,
+  and labels it `(greet "Ann" "Hello" #:punct "!")`.  It does so only
+  in code that it compiled itself; see below.
+- **Stepping through a `cond` goes clause by clause.**  Guile counts
+  the branch after each test as being on the line of the `cond`, so
+  the lines would run 4, 3, 5.  Step Over and Step Into pause at 4
+  and 5.  The steps by "instruction" stop at each position.
+- **A frame is reported at your line, not Guile's.**  Where the code
+  of a line comes from a macro of Guile's, such as `load`, the frame
+  is shown at the line of your program that uses it.
+
+Optional and keyword parameters are read only where Guidance can tell
+that it compiled the code: its own cache has the compiled file, no
+older than the source, and Guile has no compiled file of its own for
+that source.  Code compiled elsewhere may keep something else in a
+parameter's place, and showing it could show a wrong value or crash
+Guile.  This is judged from files, and can be fooled: by a program
+that loads a compiled file by name with `load-compiled`, for one.  A
+procedure entered at the prompt has no file, so its optional and
+keyword parameters are not shown.
+
+Expressions at a pause
+----------------------
+
+While the program is paused, at a `break>`, `step>` or `error>`
+prompt, an expression entered in the Terminal can use the local
+variables of the frame selected on the Backtrace page.  They are
+copies, made afresh for each expression:
+
+- `(set! n 77)`, where `n` is a local variable, changes neither the
+  program nor the next expression.  Guidance says so when you do it:
+  `;; n is a copy here: set! has not changed the program's variable.`
+  It reads the expression as you typed it, so it does not see an
+  assignment that a macro makes.
+- A top-level variable is the program's own: `(set! total 50)`
+  changes it for the program.
+- So is what a value holds: `(vector-set! v 0 'changed)` changes the
+  program's vector.
+
+The Terminal gives this notice when a session starts and again on
+entering Error mode.  `(_break_)` entered at the prompt does nothing;
+in a procedure that you call from the prompt, it pauses in that
+procedure.
+
 Known limitations
 -----------------
 
@@ -260,8 +330,6 @@ Known limitations
 - Which local variables can be seen at a given point is up to Guile's
   compiler.  For example, a variable may be unavailable just after its
   last use.
-- Expressions evaluated in a frame see copies of its variables;
-  assigning to them does not change the program.
 - Breakpoints at lines match exact lines.  A line with no code, such
   as a blank line, never pauses the program.
 - Only what Guidance compiles itself is compiled for debugging.
@@ -271,8 +339,6 @@ Known limitations
   than under Guile, and a little differently: a fault that depends on
   the optimizer's inlining may not show, and the messages of some
   errors are worded differently.
-- Optional and keyword parameters are not listed among a frame's
-  variables, and variables of an enclosing procedure are not either.
 - While a program runs, Guile's port procedures are its versions
   written in Scheme, and standard input is non-blocking.  A program
   that reads file descriptor 0 by other means can see "would block".

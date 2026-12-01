@@ -206,6 +206,12 @@ in the REPL thread, as the GUI does while a program runs."
     (check "the welcome names _break_ and _pk_"
            (output-order? "Welcome to Guidance" "(_break_) pauses it"
                           "(_pk_ value ...) logs values on the Peek page"))
+    (check "the welcome says once what an expression can change"
+           (and (output-order? "Welcome to Guidance"
+                               ";; While the program is paused"
+                               "copies of the local variables"
+                               ";; Assigning to one with set!")
+                (= 1 (count-occurrences ";; While the program is paused"))))
     (check "prints a value" (output-contains? "→ 3"))
     (check "definitions persist and multiple values print"
            (output-order? "→ 20" "→ two"))
@@ -243,8 +249,30 @@ in the REPL thread, as the GUI does while a program runs."
   (check "each error is reported"
          (output-order? "Wrong type" "Unbound variable: no-such-name"
                         "said so" "out of range" "→ 42"))
+  (check "an unbound name is reported once, with no warning before it"
+         (and (= 1 (count-occurrences "no-such-name"))
+              (not (output-contains? "possibly unbound"))))
   (check "error mode is not entered" (not (memq 'error (modes))))
   (check "nor announced" (not (output-contains? "Entering error mode"))))
+
+(define-test "eval: define* and its kin are definitions"
+  (run-repl
+   (list '(eval "(define* (scaled x #:optional (by 2)) (* x by))")
+         '(eval "(define-once only-once 5)")
+         '(eval "(list (scaled 4) (scaled 4 10) only-once)")
+         '(quit 0)))
+  (check "they are made at the top level, and can be used"
+         (output-contains? "→ (8 40 5)"))
+  (check "with no complaint" (not (output-contains? "syntax-error"))))
+
+(define-test "eval: a definition still warns of an unbound variable"
+  (run-repl
+   (list '(eval "(define (calls-nothing) (no-such-helper 1))")
+         '(eval "(+ 40 2)")
+         '(quit 0)))
+  (check "the warning is shown"
+         (output-contains? "possibly unbound variable `no-such-helper'"))
+  (check "and the session goes on" (output-contains? "→ 42")))
 
 (define-test "eval: an error in a procedure, called other than last, enters error mode"
   ;; See the next test for a call that is the whole expression.
@@ -272,6 +300,11 @@ in the REPL thread, as the GUI does while a program runs."
   (check "evaluates in error mode" (output-contains? "→ 42"))
   (check "stop returns to the REPL"
          (output-order? "Stopped." "→ 2"))
+  (check "the notice about variables is given again on entering error mode"
+         (and (= 2 (count-occurrences ";; While the program is paused"))
+              (output-order? "Entering error mode"
+                             ";; While the program is paused"
+                             "→ 42" "Stopped." "→ 2")))
   (check "modes go run and repl for the definition, then run, error, repl"
          (equal? (take (modes) 6) '(repl run repl run error repl))))
 
@@ -322,6 +355,23 @@ in the REPL thread, as the GUI does while a program runs."
   (check "enters trap mode" (memq 'trap (modes)))
   (check "shows the break prompt" (string-contains (prompts) "break>"))
   (check "returns to the repl afterwards" (eq? (last (modes)) 'repl)))
+
+(define-test "eval: _break_ entered at the prompt does nothing"
+  (run-repl
+   (list '(eval "(_break_)")
+         '(eval "(begin (_break_) (+ 40 2))")
+         ;; In a procedure it pauses, called from the prompt or not.
+         '(eval "(define (stops-here) (_break_) 'went-on)")
+         '(eval "(stops-here)")
+         (checkpoint "a _break_ in a procedure called at the prompt pauses"
+                     (lambda () (equal? (top-frame-call) "(stops-here)"))
+                     '(continue #f))
+         '(quit 0)))
+  (check "the expression goes on" (output-contains? "→ 42"))
+  (check "one pause, in the procedure" (= 1 (count-pauses)))
+  (check "nothing of Guidance's is named"
+         (not (output-contains? "Break at repl.scm")))
+  (check "the procedure goes on too" (output-contains? "→ went-on")))
 
 (define-test "run: Stop in trap mode abandons the program"
   (run-repl
@@ -851,6 +901,52 @@ INPUT."
          (output-contains? "→ yes"))
   (check "the program finishes" (output-contains? "(7 12)")))
 
+(define-test "eval: what an expression at a pause can change, as the notice says"
+  (define dir (string-append (or (getenv "TMPDIR") "/tmp")
+                             "/guidance-test-" (number->string (getpid))))
+  (define file (string-append dir "/assign.scm"))
+  (unless (file-exists? dir) (mkdir dir))
+  (call-with-output-file file
+    (lambda (port)
+      (write '(define total 5) port)
+      (write '(define box (vector 1 2)) port)
+      (write '(define (show n)
+                (_break_)
+                (display (list 'program-has n total box))
+                (newline))
+             port)
+      (write '(show 1) port)))
+  (run-repl
+   (list '(run #f)
+         '(eval "(set! n 77)")
+         '(eval "(list 'n-is n)")
+         ;; Not assignments to a copy: a quoted form, and a name that
+         ;; is not there, which is reported once.
+         '(eval "(list 'quoted '(set! n 5))")
+         '(eval "no-such-local")
+         '(eval "(set! total 50)")
+         '(eval "(vector-set! box 0 'changed)")
+         '(continue #f)
+         '(quit 0))
+   file)
+  (delete-file file)
+  (rmdir dir)
+  (check "a local variable is a copy: the next expression has the old value"
+         (output-contains? "→ (n-is 1)"))
+  (check "the operator is told so on assigning to it, and only then"
+         (and (output-order?
+               ";; n is a copy here: set! has not changed the program's \
+variable."
+               "→ (n-is 1)")
+              (= 1 (count-occurrences "is a copy here"))))
+  (check "an unbound name at a pause is reported once, with no warning"
+         (and (= 1 (count-occurrences "no-such-local"))
+              (not (output-contains? "possibly unbound"))))
+  (check "the program keeps its own; top-level variables and contents change"
+         (output-contains? "(program-has 1 50 #(changed 2))"))
+  (check "no notice in a run without error mode, after the welcome's"
+         (= 1 (count-occurrences ";; While the program is paused"))))
+
 (define-test "eval: local variables in error mode"
   (run-repl
    (list '(run #f)
@@ -951,6 +1047,12 @@ programs, to debug them"))
          (output-contains? "guidance: unrecognized option --bogus"))
   (check "ignored options are noted"
          (output-contains? "guidance: --no-auto-compile is ignored")))
+
+(define-test "command line: _break_ in a program given with -c pauses"
+  (run-repl (list '(run #f) '(continue #f) '(quit 0))
+            "-c" "(begin (_break_) (display (list 'went-on (+ 40 2))))")
+  (check "one pause" (= 1 (count-pauses)))
+  (check "and the program goes on" (output-contains? "(went-on 42)")))
 
 (define-test "peek: _pk_ logs on the Peek page"
   (run-repl (list '(run #f) '(eval "(_pk_ 'from-repl 7)") '(quit 0))
@@ -1197,6 +1299,119 @@ marked in each, 0 for none, oldest first."
   (check "it can be used in an expression"
          (output-contains? "→ (is #t)")))
 
+(define-test "variables: optional and keyword parameters"
+  (run-repl
+   (list '(run #f)
+         (checkpoint "defaults are shown where nothing was given"
+                     (lambda ()
+                       (and (equal? (top-frame-bindings
+                                     '("name" "greeting" "punct" "more"))
+                                    '("\"Ann\"" "\"Hello\"" "\"!\"" "()"))
+                            (equal? (top-frame-call)
+                                    "(greet\n  \"Ann\"\n  \"Hello\"\n  \
+#:punct\n  \"!\")")))
+                     '(eval "(list 'all name greeting punct more)"))
+         '(continue #f)
+         (checkpoint "and what was given, where it was"
+                     (lambda ()
+                       (and (equal? (top-frame-bindings
+                                     '("name" "greeting" "punct"))
+                                    '("\"Bob\"" "\"Hi\"" "\"?\""))
+                            (equal? (top-frame-call)
+                                    "(greet\n  \"Bob\"\n  \"Hi\"\n  \
+#:punct\n  \"?\")")))
+                     '(continue #f))
+         '(quit 0))
+   (review-program "m-args.scm"))
+  (check "they can be used in an expression"
+         (output-contains? "→ (all \"Ann\" \"Hello\" \"!\" ())")))
+
+(define-test "variables: keywords that a procedure allows but does not name"
+  (define dir (string-append (or (getenv "TMPDIR") "/tmp")
+                             "/guidance-test-" (number->string (getpid))))
+  (define file (string-append dir "/other-keys.scm"))
+  (unless (file-exists? dir) (mkdir dir))
+  (call-with-output-file file
+    (lambda (port)
+      (write '(define* (tagged name #:key (size 1) #:allow-other-keys
+                               #:rest all)
+                (_break_)
+                (list name size all))
+             port)
+      (write '(begin (display (tagged 'box #:size 3 #:extra 2)) (newline))
+             port)))
+  (run-repl
+   (list '(run #f)
+         (checkpoint "the label keeps them, and has the named one once"
+                     (lambda ()
+                       (equal? (top-frame-call)
+                               "(tagged\n  box\n  #:size\n  3\n  \
+#:extra\n  2)"))
+                     '(continue #f))
+         '(quit 0))
+   file)
+  (delete-file file)
+  (rmdir dir)
+  (check "the program runs to its end"
+         (output-contains? "(box 3 (#:size 3 #:extra 2))")))
+
+(define-test "variables: a module compiled elsewhere is shown as Guile has it"
+  ;; Optional and keyword parameters are read from their places only
+  ;; in code that Guidance compiled.  A module found already compiled,
+  ;; here with full optimization, may keep other things there.
+  (define dir (string-append (or (getenv "TMPDIR") "/tmp")
+                             "/guidance-test-" (number->string (getpid))))
+  (define source (string-append dir "/elsewhere/scaled.scm"))
+  (define compiled (string-append dir "/go/elsewhere/scaled.go"))
+  (define main (string-append dir "/use-scaled.scm"))
+  (define saved-load-path %load-path)
+  (define saved-compiled-path %load-compiled-path)
+  (for-each (lambda (d) (unless (file-exists? d) (mkdir d)))
+            (list dir (string-append dir "/elsewhere")
+                  (string-append dir "/go")
+                  (string-append dir "/go/elsewhere")))
+  (call-with-output-file source
+    (lambda (port)
+      (write '(define-module (elsewhere scaled) #:export (scale)) port)
+      (write '(define* (scale x #:optional (factor 2.5) #:key (shift 1))
+                (let ((r (+ (* x factor) shift)))
+                  ((@ (gdn repl) _break_))
+                  (sqrt r)))
+             port)))
+  (call-with-output-file main
+    (lambda (port)
+      (write '(use-modules (elsewhere scaled)) port)
+      (write '(begin (display (scale 4.0)) (newline)) port)))
+  (set! %load-path (cons dir %load-path))
+  ((@ (system base compile) compile-file)
+   source #:output-file compiled #:optimization-level 2)
+  ;; Compiling the file made its module, empty, in this process;
+  ;; forget it, so that the program loads the compiled file.
+  (hashq-remove! (module-submodules (resolve-module '(elsewhere) #f))
+                 'scaled)
+  (set! %load-compiled-path
+    (cons (string-append dir "/go") %load-compiled-path))
+  (run-repl
+   (list '(run #f)
+         (checkpoint "the parameters are not read from their places"
+                     (lambda ()
+                       (and (string-prefix? "(scale" (top-frame-call))
+                            (not (top-frame-binding "factor"))
+                            (not (top-frame-binding "shift"))))
+                     '(continue #f))
+         '(quit 0))
+   main)
+  (set! %load-path saved-load-path)
+  (set! %load-compiled-path saved-compiled-path)
+  (for-each (lambda (f) (false-if-exception (delete-file f)))
+            (list source compiled main))
+  (for-each (lambda (d) (false-if-exception (rmdir d)))
+            (list (string-append dir "/go/elsewhere")
+                  (string-append dir "/go")
+                  (string-append dir "/elsewhere")
+                  dir))
+  (check "the program runs to its end" (output-contains? "3.3166")))
+
 (define-test "step: an inner define has a frame of its own"
   (run-repl
    (list '(run #f)
@@ -1328,6 +1543,40 @@ marked in each, 0 for none, oldest first."
                         "Returned from numbers" "→ 42"))
   (check "no pause after the break" (equal? (count-pauses) 1))
   (check "never pauses outside the program" (stays-in-program?)))
+
+(define-test "step: step-out says what was returned from, named or not"
+  (run-repl
+   (list '(run #f) '(step-out #f) '(continue #f) '(continue #f) '(quit 0))
+   (review-program "h-closure.scm"))
+  (check "a procedure without a name is told by where it begins"
+         (output-contains?
+          "Returned from the procedure at h-closure.scm:3 with 1"))
+  (run-repl
+   (list '(run #f) '(step-out #f) '(step-out #f) '(step-out #f) '(quit 0))
+   (review-program "p-inner.scm"))
+  (check "a named procedure by its name, and the top level as such"
+         (output-order? "Returned from inner with 10"
+                        "Returned from outer with 11"
+                        "Returned from the top level of p-inner.scm"))
+  (check "with no value shown where there is none to speak of"
+         (not (output-contains? "#<unspecified>")))
+  ;; A file that ends with a call: the procedure called takes the
+  ;; place of the top level's frame, and is the outermost frame.
+  (let* ((dir (string-append (or (getenv "TMPDIR") "/tmp")
+                             "/guidance-test-" (number->string (getpid))))
+         (file (string-append dir "/ends-with-call.scm")))
+    (unless (file-exists? dir) (mkdir dir))
+    (call-with-output-file file
+      (lambda (port)
+        (display "(define (maker)\n  (lambda ()\n    (_break_)\n    7))\n\
+(define made (maker))\n(made)\n" port)))
+    (run-repl (list '(run #f) '(step-out #f) '(quit 0)) file)
+    (delete-file file)
+    (rmdir dir)
+    (check "a procedure that is the outermost frame is not the top level"
+           (and (output-contains?
+                 "Returned from the procedure at ends-with-call.scm:2 with 7")
+                (not (output-contains? "Returned from the top level"))))))
 
 (define-test "step: stepping past the last line ends the program"
   (run-repl

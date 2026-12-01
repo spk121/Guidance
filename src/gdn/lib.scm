@@ -830,6 +830,150 @@ REPRESENTATION)."
                     (loop (cdr defs) (1+ index))))
              (else (loop (cdr defs) (1+ index)))))))))
 
+;; Optional and keyword parameters.
+;;
+;; Where one has a default, the procedure begins by testing whether it
+;; was given and, if not, storing the default in its place.  Guile
+;; takes any instruction that stores into a variable's place to end
+;; the variable, so from there on frame-bindings does not report these
+;; parameters at all, and the frame's label has _ for them.
+;;
+;; In code from the compiler that Guidance uses, the place still holds
+;; the parameter: that compiler gives every variable a place of its
+;; own for as long as the procedure runs.  So Guidance reads it.
+;;
+;; Guile's other compiler uses a place for one thing after another,
+;; and what is there may not be a Scheme value at all; printing that
+;; can crash Guile.  Nothing in a procedure says which compiler made
+;; it.  But Guidance compiles what it loads, the program and its
+;; modules, and keeps the result in a cache of its own.  Parameters
+;; are read this way only where that cache has the compiled file for
+;; the frame's source file, and Guile's path for compiled files, which
+;; Guile looks in first, has none; never in Guile's own files or in
+;; code that has no file.  This is evidence, not proof: a program
+;; that loads a compiled file by name, with load-compiled, when
+;; Guidance has also compiled the same source, would pass.
+;;
+;; A parameter that was not given, whose default is not stored yet,
+;; holds Guile's mark for "undefined", which is not a value to show.
+
+(define (compiled-elsewhere? file)
+  "True if Guile's path for compiled files has one for the source
+file FILE, named as debugging information names it: in full, or
+relative to Guile's path for source files."
+  (define (found? relative)
+    (let* ((dot (string-rindex relative #\.))
+           (base (if dot (substring relative 0 dot) relative)))
+      (and (search-path %load-compiled-path (string-append base ".go"))
+           #t)))
+  (if (absolute-file-name? file)
+      (any (lambda (dir)
+             (let ((prefix (string-append
+                            (or (false-if-exception (canonicalize-path dir))
+                                dir)
+                            "/")))
+               (and (string-prefix? prefix file)
+                    (found? (substring file (string-length prefix))))))
+           %load-path)
+      (found? file)))
+
+(define (in-own-cache? file)
+  "True if Guidance's cache of compiled files has one for the source
+file FILE, named as debugging information names it, that is no older
+than the source."
+  (let ((path (cond
+               ((and (absolute-file-name? file) (file-exists? file))
+                (canonicalize-path file))
+               ((search-path %load-path file) => canonicalize-path)
+               (else #f))))
+    (and path
+         (let ((cached (string-append %compile-fallback-path path ".go")))
+           (and (file-exists? cached)
+                (>= (stat:mtime (stat cached)) (stat:mtime (stat path))))))))
+
+(define (compiled-by-guidance? frame)
+  "True if the code that FRAME runs was compiled by Guidance, as far
+as can be told.  Its source file must be named, and not be one of
+Guile's; Guidance's own cache, which holds only what Guidance
+compiled, must have the compiled file for it, no older than the
+source; and Guile must have no compiled file of its own to load
+instead.  If any of this cannot be found out, the answer is no."
+  (let* ((source (false-if-exception (frame-source frame)))
+         (file (and source (source:file source))))
+    (and (string? file)
+         (not (guile-internal-file? file))
+         (catch #t
+           (lambda ()
+             (and (in-own-cache? file)
+                  (not (compiled-elsewhere? file))))
+           (lambda args #f)))))
+
+;; The low bits of the word that Guile keeps in the place of an
+;; optional or keyword parameter that was not given: SCM_UNDEFINED.
+;; The compiler tests for it with these numbers.
+(define %undefined-mask 4095)
+(define %undefined-bits 2308)
+
+(define (frame-keyword-names frame)
+  "An alist from each keyword that FRAME's procedure takes to the name
+of its parameter."
+  (let* ((arity (frame-arity frame))
+         (keywords (if arity
+                       (or (assq-ref (arity-arguments-alist arity) 'keyword)
+                           '())
+                       '()))
+         (defs (if arity (arity-definitions arity) '())))
+    (filter-map
+     (lambda (keyword)
+       (and (pair? keyword)
+            (let ((def (find (lambda (def)
+                               (and (vector? def)
+                                    (= (vector-length def) 4)
+                                    (eqv? (vector-ref def 2) (cdr keyword))))
+                             defs)))
+              (and def (cons (car keyword) (vector-ref def 0))))))
+     keywords)))
+
+(define (optional-parameters frame)
+  "The optional and keyword parameters of FRAME's procedure that are
+defined before the instruction that FRAME is at, and whose places hold
+values, as a list of #(NAME INDEX VALUE).  None unless
+compiled-by-guidance?."
+  (let ((arity (frame-arity frame)))
+    (if (or (not arity) (not (compiled-by-guidance? frame)))
+        '()
+        (let* ((alist (arity-arguments-alist arity))
+               (names (append (or (assq-ref alist 'optional) '())
+                              (map cdr (frame-keyword-names frame))))
+               (offset (- (frame-instruction-pointer frame)
+                          (arity-low-pc arity)))
+               (locals (frame-num-locals frame)))
+          (if (null? names)
+              '()
+              (let loop ((defs (arity-definitions arity)) (index 0))
+                (cond
+                 ((null? defs) '())
+                 ((let ((def (car defs)))
+                    (and (vector? def)
+                         (= (vector-length def) 4)
+                         (memq (vector-ref def 0) names)
+                         (eq? (vector-ref def 3) 'scm)
+                         (< (vector-ref def 1) offset)
+                         (< (vector-ref def 2) locals)
+                         (false-if-exception
+                          (let ((bits (frame-local-ref frame
+                                                       (vector-ref def 2)
+                                                       'u64)))
+                            (and (not (= (logand bits %undefined-mask)
+                                         %undefined-bits))
+                                 (vector (vector-ref def 0) index
+                                         (frame-local-ref frame
+                                                          (vector-ref def 2)
+                                                          'scm)))))))
+                  => (lambda (found)
+                       (cons found (loop (cdr defs) (1+ index)))))
+                 (else (loop (cdr defs) (1+ index))))))))))
+
 (define (entering-procedure? frame)
   "True if FRAME is at the very start of its procedure."
   (let ((arity (frame-arity frame)))
@@ -881,6 +1025,14 @@ frame-call-representation, or #f."
                                         (vector-ref def 3))))
                (lambda args #f))))
          here)))
+    ;; The optional and keyword parameters, which Guile gives up on
+    ;; once a default may have been stored.
+    (for-each (lambda (found)
+                (add! (vector-ref found 0)
+                      (< (vector-ref found 1) argument-count)
+                      'scm
+                      (vector-ref found 2)))
+              (optional-parameters frame))
     ;; On entry: the required parameters, from the call.
     (when (and top-frame? (entering-procedure? frame) (pair? call))
       (let loop ((names (or (assq-ref (arity-arguments-alist
@@ -895,25 +1047,59 @@ frame-call-representation, or #f."
     (reverse variables)))
 
 (define (call-with-known-arguments call frame variables)
-  "CALL, a frame-call-representation, with each required argument that
-Guile could not read, shown as _, replaced by the value of that
-parameter among VARIABLES, if it is there."
+  "CALL, a frame-call-representation, with each argument that Guile
+could not read, shown as _, replaced by the value of that parameter
+among VARIABLES, if it is there.  Guile lists the required and
+optional arguments, then each keyword with its argument, then the
+rest."
+  (define (known name)
+    (find (lambda (v) (eq? (vector-ref v 0) name)) variables))
+  (define (value-of name argument)
+    (let ((variable (and (eq? argument '_) name (known name))))
+      (if variable (vector-ref variable 3) argument)))
   (if (not (pair? call))
       call
-      (cons (car call)
-            (let loop ((arguments (cdr call))
-                       (names (frame-parameter-names frame)))
-              (cond
-               ((not (pair? arguments)) arguments)
-               ((null? names) arguments)
-               (else
-                (cons (let ((known (find (lambda (v)
-                                           (eq? (vector-ref v 0) (car names)))
-                                         variables)))
-                        (if (and (eq? (car arguments) '_) known)
-                            (vector-ref known 3)
-                            (car arguments)))
-                      (loop (cdr arguments) (cdr names)))))))))
+      (let* ((arity (frame-arity frame))
+             (alist (if arity (arity-arguments-alist arity) '()))
+             (rest (assq-ref alist 'rest))
+             (keywords (frame-keyword-names frame)))
+        (cons (car call)
+              (let loop ((arguments (cdr call))
+                         (names (append (or (assq-ref alist 'required) '())
+                                        (or (assq-ref alist 'optional)
+                                            '()))))
+                (cond
+                 ;; The rest, as the tail of the list.  Where there
+                 ;; are keywords, the rest holds those same arguments
+                 ;; over again; they are left out of it, and what
+                 ;; else it holds, such as keywords that the
+                 ;; procedure allows but does not name, is kept.
+                 ((not (pair? arguments))
+                  (let ((value (value-of (and (symbol? rest) rest)
+                                         arguments)))
+                    (if (list? value)
+                        (let drop ((rest value))
+                          (cond
+                           ((null? rest) '())
+                           ((and (keyword? (car rest))
+                                 (pair? (cdr rest))
+                                 (assq (car rest) keywords))
+                            (drop (cddr rest)))
+                           (else (cons (car rest) (drop (cdr rest))))))
+                        arguments)))
+                 ((pair? names)
+                  (cons (value-of (car names) (car arguments))
+                        (loop (cdr arguments) (cdr names))))
+                 ((and (keyword? (car arguments))
+                       (pair? (cdr arguments))
+                       (assq-ref keywords (car arguments)))
+                  => (lambda (name)
+                       (cons* (car arguments)
+                              (value-of name (cadr arguments))
+                              (loop (cddr arguments) names))))
+                 (else
+                  (cons (car arguments)
+                        (loop (cdr arguments) names)))))))))
 
 (define (frame->backtrace-entry* frame top-frame?)
   ;; A frame may be inspected at any instruction, where some of its

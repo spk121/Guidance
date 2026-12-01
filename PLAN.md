@@ -1321,17 +1321,19 @@ have to follow the options chosen.
 
 Guidance means to present the stack as Guile has it, even where
 that is hard to interpret; what the compiler did not record is for
-Guile to add, not for the debugger to rebuild.  Four small
+Guile to add, not for the debugger to rebuild.  Five small
 departures were kept all the same.  They are listed here so that
 the decision can be thought over again.  Each is a few lines, and
-taking one out changes nothing else.
+taking one out changes nothing else.  What an operator needs to know
+of them is in the README, under "What Guidance shows of a paused
+program", until there is a manual; keep the two in step.
 
 - **The procedure's own `closure` variable is hidden.**  Guile
   reports it as a local of every frame: the procedure that the frame
   runs.  Guidance leaves it out (`own-closure?` in `(gdn lib)`).
   It is told by its place, the frame's first, as well as its name,
   so a parameter of the program's that is named `closure` is kept.
-  Of the four this strays furthest from showing the frame as it is.
+  It is the plainest case of not showing the frame as it is.
 - **Parameters are read at the first instruction of a body.**
   Guile counts a variable from the instruction after the one it is
   recorded at, so at that instruction a procedure has no parameters
@@ -1349,6 +1351,20 @@ taking one out changes nothing else.
   `cond`, after each test, so the lines really run 4, 3, 5.
   Guidance pauses at 4 and 5 (`position-starts` in `(gdn repl)`).
   A step by source position still stops at each.
+
+- **Optional and keyword parameters are read from their places.**
+  Guile gives a parameter up once an instruction has stored into
+  its place, as the code for a default does.  In code compiled by
+  Guidance, whose compiler keeps each variable in one place,
+  Guidance reads the place all the same (`optional-parameters`),
+  and puts the values in the label.  Whether code is Guidance's is
+  judged from files, not known (`compiled-by-guidance?`):
+  Guidance's cache must have the compiled file, no older than the
+  source, and Guile's path for compiled files must have none.  A
+  wrong judgment could show a wrong value, or crash Guile when the
+  value is printed.  A program that loads a compiled file by name,
+  with `load-compiled`, when Guidance has compiled the same source
+  too, would be one way to it.
 
 Two more are about which position a frame is reported at, not what
 it holds: where two positions begin at one instruction Guidance
@@ -1425,7 +1441,7 @@ nothing, it asks for the position of each instruction
       equivalent of gcc's `-g3`.  Until then Guidance shows what the
       frames hold, even where that is hard to interpret.  The README
       lists this among the limits.
-- [ ] **Optional and keyword parameters are not shown.**  In
+- [x] **Optional and keyword parameters are not shown.**  In
       `m-args.scm`, `(greet name #:optional (greeting "Hello") #:key
       (punct "!") #:rest more)` lists `name` and `more` only, and the
       frame label is `(greet "Ann" _ #:punct _ . _)`.  Plain Guile
@@ -1439,6 +1455,22 @@ nothing, it asks for the position of each instruction
       This item was "A rest parameter is not shown": before the low
       optimization level, `greeting` and `punct` were listed and
       `more` was not.  Now it is the other way about.
+
+      Fixed.  In code that Guidance compiled, these parameters are
+      read from their places in the frame (`optional-parameters` in
+      `(gdn lib)`), and the frame label has their values:
+      `(greet "Ann" "Hello" #:punct "!")`.  Guidance takes code to
+      be its own unless the source file is one of Guile's, has no
+      name, or has a compiled file in Guile's path for compiled
+      files, which Guile would have loaded instead
+      (`compiled-by-guidance?`).  Elsewhere the frame is shown as
+      Guile has it.  A parameter that was not given, and whose
+      default is not stored yet, is left out.  With keywords, the
+      label leaves off the rest, which is the same arguments again.
+
+      Tests: `m-args.scm` with and without the arguments given, and
+      a module compiled beforehand with full optimization, whose
+      parameters are left alone.
 - [x] **The compiler's own variables are listed as the program's.**
       `arg` and `s64` in `c-loop.scm`; `ulen`, `rlen` and `slen` in
       Error mode at the `vector-ref` of `g-error.scm`, with nothing
@@ -1446,11 +1478,54 @@ nothing, it asks for the position of each instruction
 
       Fixed by the low optimization level: none are listed in these
       programs.
-- [ ] **Assigning to a variable at a pause does nothing, silently.**
+- [ ] **A variable that the program assigns to is not listed.**
+      Found while writing the README, not in the first review.  In
+      `(define (count-up n) (let ((seen 0)) (set! seen (+ seen n))
+      (set! n 9) (_break_) ...))` the frame is `(count-up _)` with
+      no variables: neither `seen` nor `n`.  The compiler keeps an
+      assigned variable in a box, which it puts in the variable's
+      own place, and Guile takes that store to end the variable, as
+      it does the store of a default for an optional parameter.
+      Not fixed: reading every named variable's place, as is done
+      for optional and keyword parameters, would need more care
+      than those did, since a place can be used again by another
+      variable once a `let` is left.  The README says that such
+      variables are not listed.
+- [x] **Assigning to a variable at a pause does nothing, silently.**
       `(set! n 77)` in `n-mutate.scm` prints nothing and `n` stays
       10.  This is documented, since expressions see copies, but an
       operator who tries it is not told.  `vector-set!` and
       `string-set!` on the same pause do change the program's data.
+
+      Dealt with by saying so, where it will be seen (`(gdn repl)`):
+
+      - The welcome says it, when a session starts
+        (`say-variables-notice`): at a pause, expressions see copies
+        of the paused procedure's local variables; assigning to one
+        changes neither the program nor the next expression;
+        top-level variables and the contents of vectors, strings and
+        other objects are the program's own and do change.
+      - It is said again on entering error mode, with the stack on
+        show, before any expression is entered.  Not in the error
+        mode that follows an unwound stack, where expressions are
+        evaluated at the top level and nothing is a copy.
+      - An operator who assigns to a copy all the same is told at
+        once: ";; n is a copy here: set! has not changed the
+        program's variable." (`say-assigned-copies`).  This looks
+        at the expression as it was read (`assigned-names`), so an
+        assignment made by a macro is not seen, and one to a
+        variable of the same name that the expression binds itself
+        is taken for one to the copy.
+
+      A first version gave the notice on leaving error mode for the
+      `repl>` prompt, which is just after it has stopped applying.
+
+      All three are given when `*repl-verbosity*` is 1 or more.  It
+      is 1, and nothing changes it yet.  For later: a way in the
+      window to set the verbosity.
+
+      Tests check the three statements of the notice, where it is
+      given, and the message on assigning to a copy.
 - [x] **The frame label shows strings without quotes.**
       `(greet Bob ...)` for `(greet "Bob")`, where the Value column
       has `"Bob"`.
@@ -1459,9 +1534,16 @@ nothing, it asks for the position of each instruction
       (`format-call` in `(gdn lib)`), so strings have their quotes
       and characters their `#\`.  A REPL test checks a string, a
       symbol, a character, and a list.
-- [ ] **An unbound name in an expression is reported twice.**
+- [x] **An unbound name in an expression is reported twice.**
       ";;; <unknown-location>: warning: possibly unbound variable
       `base'" and then "Unbound variable: base".
+
+      Fixed: an expression that is run at once is compiled without
+      the unbound-variable warning (`%expression-warnings` in `(gdn
+      repl)`); the other warnings stay, and a definition keeps this
+      one.  An expression entered at a pause, which is compiled
+      with the frame's variables around it, is compiled the same
+      way.
 
 #### Where it pauses, and what it says
 
@@ -1476,8 +1558,13 @@ nothing, it asks for the position of each instruction
       line 2 is logged as "e-peek.scm:3", where `f` is called.  A
       `_pk_` that ends a lambda called by `map` or `for-each` is
       logged with no location (`d-map.scm`, `e-peek.scm`).
-- [ ] **`(_break_)` entered at the prompt pauses inside Guidance.**
+- [x] **`(_break_)` entered at the prompt pauses inside Guidance.**
       It says "Break at repl.scm:281" and shows `break>`.
+
+      Fixed: it does nothing.  A `_break_` whose caller is the
+      operator's expression, or the code of Guidance that runs it,
+      is passed over (`prompt-frame?`).  In a procedure that the
+      expression calls it pauses, as before.
 - [ ] **A line breakpoint in a loop pauses twice in one pass.**  A
       breakpoint on line 7 of `c-loop.scm`, whose loop runs three
       times, paused four times: twice between the second and third
@@ -1515,8 +1602,13 @@ nothing, it asks for the position of each instruction
 
       Fixed by the low optimization level: the frame is `(inner 5)`
       with `k`, and Step Out says "Returned from inner with 10".
-- [ ] **"Returned from the procedure".**  Step Out of an anonymous
+- [x] **"Returned from the procedure".**  Step Out of an anonymous
       procedure, or of the file's top level, names nothing.
+
+      Fixed: "Returned from the procedure at h-closure.scm:3 with
+      1", the line where it begins, and "Returned from the top level
+      of p-inner.scm" (`frame-description`).  A lone unspecified
+      value is no longer shown.
 
 #### Checked and working on these programs
 

@@ -54,7 +54,9 @@
   #:use-module ((system foreign) #:select (sizeof))
   #:use-module (system vm vm)
   #:use-module ((system vm debug)
-                #:select (source-file source-line source-post-pc))
+                #:select (source-file source-line source-post-pc
+                          find-debug-context debug-context-base
+                          debug-context-text-base))
   #:use-module (system vm trap-state)
   #:use-module ((system vm trap-state)
                 #:select ((add-trap-at-procedure-call!
@@ -332,14 +334,27 @@ values."
 
 (define (definition? form)
   (and (pair? form)
-       (memq (car form) '(define define-public define-syntax
-                          define-syntax-rule define-module use-modules
-                          define-record-type define-values))))
+       (memq (car form) '(define define-public define* define*-public
+                          define-once define-inlinable define-values
+                          define-syntax define-syntax-rule
+                          define-syntax-parameter define-macro defmacro
+                          define-module use-modules
+                          define-record-type))))
 
 ;; The address of the code of the expression that eval-form is
 ;; running, or #f for a definition, which has no procedure of its own.
 ;; See slip-of-the-operator?.
 (define *expression-code* #f)
+
+;; The compiler's warnings for an expression that is run at once: the
+;; usual ones, but not that of an unbound variable.  The expression
+;; fails on that variable a moment later, and the operator was told of
+;; one slip twice: "warning: possibly unbound variable `base'" and
+;; then "Unbound variable: base".  A definition keeps the warning: it
+;; is not run now, and nothing else would say.
+(define %expression-warnings
+  '(arity-mismatch format macro-use-before-definition
+    duplicate-case-datum bad-case-datum))
 
 (define (eval-form form)
   "Compiles and runs FORM in the current module, returning its values.
@@ -355,7 +370,10 @@ are returned."
    (else
     (let ((thunk (compile `(lambda () ,form) #:env (current-module)
                           #:optimization-level %debug-optimization-level
-                          #:opts %debug-compile-options)))
+                          #:warning-level 0
+                          #:opts (append (list #:warnings
+                                               %expression-warnings)
+                                         %debug-compile-options))))
       (set! *expression-code* (and (program? thunk) (program-code thunk)))
       (thunk)))))
 
@@ -380,6 +398,43 @@ values."
         (false-if-exception
          (frame-call-representation frame #:top-frame? top-frame?)))))
 
+;; The local variables that the expression being evaluated at a pause
+;; assigns to, by name; see say-assigned-copies.
+(define *assigned-copies* '())
+
+(define (assigned-names forms names)
+  "Those of NAMES that FORMS assign to with set!, each once, in the
+order met.  This looks at the forms as they were read: an assignment
+that a macro makes is not seen, and one to a variable of the same name
+that the expression binds for itself is taken for one to the copy."
+  (let ((found '()))
+    (let walk ((form forms))
+      (when (pair? form)
+        (cond
+         ((eq? (car form) 'quote) #f)
+         (else
+          (when (and (eq? (car form) 'set!)
+                     (pair? (cdr form))
+                     (memq (cadr form) names)
+                     (not (memq (cadr form) found)))
+            (set! found (cons (cadr form) found)))
+          (walk (car form))
+          (walk (cdr form))))))
+    (reverse found)))
+
+(define (say-assigned-copies)
+  "Tells the operator that the local variables they have just assigned
+to are copies, so that the program has not changed; nothing else
+would.  Not said if *repl-verbosity* is below 1."
+  (let ((names *assigned-copies*))
+    (set! *assigned-copies* '())
+    (when (and (pair? names) (>= *repl-verbosity* 1))
+      (say "~&;; ~{~a~^, ~} ~a here: set! has not changed the \
+program's ~a.~%"
+           names
+           (if (null? (cdr names)) "is a copy" "are copies")
+           (if (null? (cdr names)) "variable" "variables")))))
+
 (define (eval-in-frame str frame top-frame?)
   "Evaluates the expressions in STR with the local variables of FRAME
 in scope.  The variables are copies: assigning to them does not change
@@ -391,8 +446,15 @@ the program.  Definitions are evaluated at the top level instead."
      ((or (null? locals) (any definition? forms))
       (eval-forms str))
      (else
+      (set! *assigned-copies* (assigned-names forms (map car locals)))
+      ;; Compiled as eval-form compiles an expression, and without
+      ;; the warning of an unbound variable, for the same reason.
       (apply (compile `(lambda ,(map car locals) ,@forms)
-                      #:env (current-module))
+                      #:env (current-module)
+                      #:optimization-level %debug-optimization-level
+                      #:warning-level 0
+                      #:opts (append (list #:warnings %expression-warnings)
+                                     %debug-compile-options))
              (map cdr locals))))))
 
 (define (eval-and-print str)
@@ -418,7 +480,8 @@ scope.  Errors are reported, but do not change the mode."
                     (lambda () (eval-in-frame str frame top?))))))
             print-return-values)))
       (lambda (k)
-        (say "~&The expression was stopped.~%")))))
+        (say "~&The expression was stopped.~%")))
+    (say-assigned-copies)))
 
 (define (refresh-modules!)
   "Sends the module list to the GUI, if it has changed."
@@ -1064,6 +1127,9 @@ program until they press Stop."
   (gdn-update-backtrace! *gdn-backtrace-view* frames)
   (say "~&Entering error mode.  The Backtrace page shows the stack.~%")
   (say "When ready, press the Stop button to return to the REPL.~%")
+  ;; Here is where it applies: the stack is on show, and the operator
+  ;; is about to look into it.
+  (say-variables-notice)
   (let loop ()
     (refresh-views!)
     (show-prompt "error>")
@@ -1504,6 +1570,37 @@ add-step-trap!."
                   (lambda (f) (when (program? f) (handler f #f)))))))
    step-handler))
 
+(define (top-level-code? start)
+  "True if START is where the code of a compiled file's top level
+starts.  The compiler puts that first in the file, before the code of
+any procedure in it, so it is at the start of the file's code."
+  (false-if-exception
+   (let ((context (find-debug-context start)))
+     (eqv? start (+ (debug-context-base context)
+                    (debug-context-text-base context))))))
+
+(define (frame-description frame)
+  "What to call the procedure that FRAME runs, in a message: its name;
+or, if it has none, \"the top level of FILE\" for the code of a file's
+top level, and \"the procedure at FILE:LINE\", where it begins, for
+any other.
+
+The top level is told by its code, not by being the outermost frame of
+the program: if a file ends with a call, that is a tail call, and the
+procedure called takes the place of the top level's frame."
+  (or (and=> (false-if-exception (frame-procedure-name frame))
+             (lambda (name) (format #f "~a" name)))
+      (false-if-exception
+       (let* ((start (frame-code-extent frame))
+              (sources (if start (gdn-code-sources start) '()))
+              (file (and (pair? sources) (source-file (car sources)))))
+         (and (string? file)
+              (if (top-level-code? start)
+                  (format #f "the top level of ~a" (basename file))
+                  (format #f "the procedure at ~a:~a" (basename file)
+                          (1+ (source-line (car sources))))))))
+      "the procedure"))
+
 (define (add-step-out-trap! frame)
   "Pauses the program in FRAME's caller, when FRAME returns.
 
@@ -1511,7 +1608,7 @@ The caller may not be the program's: it is in Guile's libraries if
 FRAME was called by, say, `map', or by `load' as the last thing in its
 file.  Then the return is reported, and the program pauses at the next
 line of its own that it reaches, if it reaches one."
-  (let ((name (or (frame-procedure-name frame) "the procedure"))
+  (let ((name (frame-description frame))
         (internal? (guile-internal-frame? frame)))
     (add-ephemeral-trap!
      (lambda (handler)
@@ -1523,7 +1620,10 @@ line of its own that it reaches, if it reaches one."
                           '()))
               (message (format #f "Returned from ~a~a"
                                name
-                               (if (null? values)
+                               ;; Nothing, or nothing worth showing,
+                               ;; as from a file's top level.
+                               (if (or (null? values)
+                                       (equal? values (list *unspecified*)))
                                    ""
                                    (format #f " with ~{~s~^, ~}" values)))))
          (if (and caller (step-frame? caller internal?))
@@ -1665,6 +1765,27 @@ with where it was called from, and returns the last of them."
       *unspecified*
       (car (last-pair values))))
 
+(define (prompt-frame? frame)
+  "True if FRAME is not a procedure's but the prompt's: the expression
+that the operator entered, or, if that was a call of _break_ and
+nothing more, the code of Guidance that runs it.
+
+There is nothing to pause in there.  (_break_) entered at the prompt
+used to say \"Break at repl.scm:281\" and show Guidance's own frames.
+It does nothing.  A procedure that the expression calls is another
+matter: a _break_ in it pauses in it, as it does when the program
+calls it.
+
+This is so only while an expression from the prompt is being run.  A
+program given with -c is run by the same code, and a _break_ in it is
+the program's."
+  (and (*expression?*)
+       (or (guidance-frame? frame)
+           (and *expression-code*
+                (call-with-values (lambda () (frame-code-extent frame))
+                  (lambda (start end)
+                    (eqv? start *expression-code*)))))))
+
 (define (break-in-caller)
   "Pauses the program in the caller of _break_.  This runs in the
 program, not in a VM hook, so tracing is turned off while paused, and
@@ -1677,7 +1798,7 @@ stack, so the caller is not the frame that is executing."
                          (else (loop (frame-previous frame))))))
          (caller (and break-frame (frame-previous break-frame)))
          (saved-level (vm-trace-level)))
-    (when caller
+    (when (and caller (not (prompt-frame? caller)))
       (set-vm-trace-level! 0)
       (pause caller (format #f "Break at ~a" (frame-location caller))
              "break>" #:top-frame? #f)
@@ -1704,6 +1825,35 @@ that one.~%"))
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; EVAL MODE
 
+;; How much the REPL says of its own accord.  At 1, it reminds the
+;; operator of what an expression can and cannot change; see
+;; say-variables-notice.  Below 1, it does not.  Nothing changes this
+;; yet: it is here so that something can.
+(define *repl-verbosity* 1)
+
+(define (say-variables-notice)
+  "Tells the operator what an expression entered at a pause works on.
+
+While the program is paused, an expression sees the local variables of
+the selected frame as copies, made afresh for each expression.  So
+(set! n 77) changes nothing: not the program, which goes on with its
+own n, and not the next expression either.  It also says nothing, and
+an operator who tries it could think it had worked.  Top-level
+variables are not copied, and neither is what a value holds, so those
+can be changed.
+
+This is said when a session starts, and again each time error mode is
+entered with the stack on show, unless *repl-verbosity* is below 1.
+And an operator who assigns to a copy all the same is told of that
+one; see say-assigned-copies."
+  (when (>= *repl-verbosity* 1)
+    (say ";; While the program is paused, expressions entered here see \
+copies of the local variables of the procedure it is paused in.~%")
+    (say ";; Assigning to one with set! changes neither the program nor \
+the next expression.  Top-level variables, and the contents of \
+vectors, strings and other objects, are the program's own, and \
+changing them does change the program.~%")))
+
 (define (repl-welcome)
   "A friendly welcome message printed to the console."
   (say "Welcome to Guidance, an alternative Guile REPL.~%")
@@ -1714,6 +1864,7 @@ that one.~%"))
 (_pk_ value ...) logs values on the Peek page.~%")
   (when (program-name)
     (say "Press Run (F5) to run ~a.~%" (program-name)))
+  (say-variables-notice)
   (say "~%"))
 
 (define (repl-loop)
