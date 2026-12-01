@@ -1309,9 +1309,14 @@ program has, or were not the program's at all.
       10.  This is documented, since expressions see copies, but an
       operator who tries it is not told.  `vector-set!` and
       `string-set!` on the same pause do change the program's data.
-- [ ] **The frame label shows strings without quotes.**
+- [x] **The frame label shows strings without quotes.**
       `(greet Bob ...)` for `(greet "Bob")`, where the Value column
       has `"Bob"`.
+
+      Fixed: the label's arguments are written as `write` does
+      (`format-call` in `(gdn lib)`), so strings have their quotes
+      and characters their `#\`.  A REPL test checks a string, a
+      symbol, a character, and a list.
 - [ ] **An unbound name in an expression is reported twice.**
       ";;; <unknown-location>: warning: possibly unbound variable
       `base'" and then "Unbound variable: base".

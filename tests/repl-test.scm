@@ -357,8 +357,23 @@ in the REPL thread, as the GUI does while a program runs."
 ;; Running a program again defines its procedures again.  A trap at one
 ;; of them must go on working.
 
+(define-test "backtrace: a frame's arguments are written, not displayed"
+  (run-repl
+   ;; Every argument is used after the break; one that is not would
+   ;; be shown as _.
+   (list '(eval "(define (show-all a b c d) (_break_) (list a b c d))")
+         '(eval "(show-all \"a string\" 'a-symbol #\\c '(\"in\" a list))")
+         (checkpoint "strings are quoted and characters marked, as in the Value column"
+                     (lambda ()
+                       (equal? (top-frame-call)
+                               "(show-all\n  \"a string\"\n  a-symbol\n  #\\c\n  (\"in\" a list))"))
+                     '(continue #f))
+         '(quit 0)))
+  (check "the call returns"
+         (output-contains? "→ (\"a string\" a-symbol #\\c (\"in\" a list))")))
+
 (define (greet-trapped?)
-  (equal? (top-frame-call) "(greet\n  world)"))
+  (equal? (top-frame-call) "(greet\n  \"world\")"))
 
 (define-test "traps: a trap from the Modules page survives running again"
   (run-repl

@@ -734,7 +734,11 @@ REPL: show it as such, rather than as (λ)."
 (define (format-call call)
   "Formats a call representation (PROCEDURE-NAME ARG ...), with each
 argument on its own line.  The arguments may be an improper list,
-ending in _ for a rest argument that is not available."
+ending in _ for a rest argument that is not available.
+
+The arguments are written as `write' does, as in the Value column, so
+that the string \"Bob\" is not taken for the symbol Bob.  Guile's _,
+for an argument that is not available, is a symbol, and stays _."
   (with-output-to-string
     (lambda ()
       (display "(")
@@ -745,13 +749,13 @@ ending in _ for a rest argument that is not available."
          ((pair? args)
           (newline)
           (display "  ")
-          (display (car args))
+          (write (car args))
           (loop (cdr args)))
          ((null? args) #t)
          (else
           (newline)
           (display "  . ")
-          (display args))))
+          (write args))))
       (display ")"))))
 
 ;; The number of local slots in a frame.  Guile does not export this,
