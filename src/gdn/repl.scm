@@ -54,7 +54,7 @@
   #:use-module ((system foreign) #:select (sizeof))
   #:use-module (system vm vm)
   #:use-module ((system vm debug)
-                #:select (find-program-sources source-file source-post-pc))
+                #:select (source-file source-line source-post-pc))
   #:use-module (system vm trap-state)
   #:use-module ((system vm trap-state)
                 #:select ((add-trap-at-procedure-call!
@@ -114,39 +114,38 @@
 ;; COMPILING FOR DEBUGGING
 
 ;; Guile's optimizer makes a program hard to follow in a debugger.  A
-;; `let' variable can turn up in a backtrace as `tmp', next to
-;; temporaries of the compiler's own, and then cannot be used by name
-;; in the operator's expressions; and procedures are inlined, so that
-;; stepping jumps about in their lines.
+;; variable can be gone after its last use, or never exist because its
+;; value is a constant; it can turn up under a name of the compiler's,
+;; such as `tmp' or `arg', next to temporaries of the compiler's own;
+;; and procedures are merged into their callers, so that they have no
+;; frame.
 ;;
-;; So Guidance compiles without the optimizations that do this: the
-;; programs it loads, the modules they use, and the operator's
-;; expressions.  The rest stay on.  The list was found by experiment,
-;; with Guile 3.0.9, compiling into a module that is not declarative,
-;; as the programs Guidance runs are:
+;; So Guidance compiles as debuggers traditionally do, at a low
+;; optimization level: the programs it loads, the modules they use,
+;; and the operator's expressions.  At Guile's level 1 a program is
+;; compiled by the baseline compiler, which gives every variable a
+;; place of its own for as long as its procedure runs.  Of the two
+;; things that level 1 still does, one is kept and one is not:
 ;;
-;; - partial evaluation inlines, and removes variables;
-;; - simplification and dead-code elimination leave a variable that
-;;   holds the result of a call named `tmp';
-;; - common subexpression elimination adds variables named `box' and
-;;   `arg'.
+;; - primitives such as `car' and `+' are still compiled in place,
+;;   rather than called;
+;; - partial evaluation is turned off: it folds constants, so that a
+;;   variable bound to one never exists, and inlines procedures.
 ;;
-;; Lower optimization levels keep the names too, but their line
-;; information is worse: every statement of a body also counts as
-;; being on the line where the body begins, so stepping keeps
-;; returning there.
+;; The price is speed, and line information that needs care: at this
+;; level, what is left of a form after each of its parts counts as
+;; being on the form's first line.  See add-step-trap!.
 ;;
-;; main.c gives Guidance its own cache of compiled files, so that
-;; files compiled by Guile itself are not used instead.
-(define %debug-compile-options
-  '(#:partial-eval? #f
-    #:simplify? #f
-    #:cse? #f
-    #:eliminate-dead-code? #f))
+;; main.c gives Guidance its own cache of compiled files, named for
+;; these options, so that files compiled otherwise are not used
+;; instead.  If the options change, so must that name.
+(define %debug-optimization-level 1)
+(define %debug-compile-options '(#:partial-eval? #f))
 
 (define (compile-for-debugging!)
-  "Makes Guile compile the files that it loads from here on with
-%debug-compile-options."
+  "Makes Guile compile the files that it loads from here on at
+%debug-optimization-level and with %debug-compile-options."
+  (default-optimization-level %debug-optimization-level)
   (unless (memq #:partial-eval? %auto-compilation-options)
     (set! %auto-compilation-options
       (append %debug-compile-options %auto-compilation-options))))
@@ -350,9 +349,12 @@ are returned."
   (cond
    ((definition? form)
     (set! *expression-code* #f)
-    (compile form #:env (current-module) #:opts %debug-compile-options))
+    (compile form #:env (current-module)
+             #:optimization-level %debug-optimization-level
+             #:opts %debug-compile-options))
    (else
     (let ((thunk (compile `(lambda () ,form) #:env (current-module)
+                          #:optimization-level %debug-optimization-level
                           #:opts %debug-compile-options)))
       (set! *expression-code* (and (program? thunk) (program-code thunk)))
       (thunk)))))
@@ -369,21 +371,14 @@ current module, as Guile's REPL does.  Returns the values of the last."
       (loop (cdr forms))))))
 
 (define (frame-locals frame top-frame?)
-  "Returns an alist of the named local variables of FRAME and their
-values.  If a name is bound more than once, the first binding is used."
-  (let loop ((bindings (or (false-if-exception
-                            (frame-bindings frame top-frame?))
-                           '()))
-             (locals '()))
-    (if (null? bindings)
-        (reverse locals)
-        (let* ((binding (car bindings))
-               (name (binding-name binding)))
-          (if (or (not name) (assq name locals)
-                  (not (gdn-binding-readable? frame binding)))
-              (loop (cdr bindings) locals)
-              (let ((value (false-if-exception (binding-ref binding))))
-                (loop (cdr bindings) (acons name value locals))))))))
+  "Returns an alist of the variables of the program in FRAME and their
+values."
+  (map (lambda (variable)
+         (cons (vector-ref variable 0) (vector-ref variable 3)))
+       (gdn-frame-variables
+        frame top-frame?
+        (false-if-exception
+         (frame-call-representation frame #:top-frame? top-frame?)))))
 
 (define (eval-in-frame str frame top-frame?)
   "Evaluates the expressions in STR with the local variables of FRAME
@@ -590,7 +585,8 @@ element says what it is."
           (when (and (*paused*) (< -1 index (length frames)))
             (set! *selected-frame* index)
             (say "~&Expressions are now evaluated in frame ~a, at ~a~%"
-                    index (frame-location (list-ref frames index))))))
+                    index
+                    (frame-location (list-ref frames index))))))
        (else
         (say-error "Unknown request ~s~%" request))))))
 
@@ -1119,13 +1115,9 @@ the top level.~%")
 ;; holds the trace level at zero, so Guidance's own code is not
 ;; trapped, and restores it when the program resumes.
 
-(define (frame-line frame)
-  (let ((source (frame-source frame)))
-    (and source (source:line-for-user source))))
-
 (define (frame-location frame)
   "A description of FRAME's source location, like \"foo.scm:12\"."
-  (let ((source (frame-source frame)))
+  (let ((source (gdn-frame-source frame)))
     (if (and source (source:file source))
         (format #f "~a:~a" (basename (source:file source))
                 (source:line-for-user source))
@@ -1212,7 +1204,7 @@ and #f."
   "The instruction range, as a list of one (START . END) pair, of the
 source position, line and column, that FRAME is at, in its procedure,
 whose code runs from START to END."
-  (let loop ((sources (if start (find-program-sources start) '()))
+  (let loop ((sources (if start (gdn-code-sources start) '()))
              (found #f))
     (cond
      ((null? sources)
@@ -1226,27 +1218,46 @@ whose code runs from START to END."
 (define (current-line-ranges frame start)
   "The instruction ranges of the line FRAME is at, in its procedure,
 whose code starts at START."
-  (let ((source (frame-source frame)))
+  (let ((source (gdn-frame-source frame)))
     (if (and start source (source:file source))
         (code-line-ranges start (source:file source) (source:line source))
         '())))
 
-(define (position-starts start internal?)
+(define (position-starts start internal? lines?)
   "A table of the addresses at which a source position begins, in the
-procedure whose code starts at START.
+procedure whose code starts at START, each with its line, counted from
+0.
 
 Unless INTERNAL?, positions in Guile's own files are left out.  A
 procedure of the program has some: where it uses a macro of Guile's,
 such as `load', the code that the macro expands to is part of the
 procedure, but carries the file and line of the macro's definition.  A
 step that paused there would show a line of boot-9.scm in the middle
-of the program."
+of the program.
+
+With LINES?, for a step by lines, a position on an earlier line than
+the one before it in the code is left out too.  The code of a form
+that spans lines ends with something of the form's own, which carries
+the line it starts on: the branch of a `cond' comes after the code of
+each test, the call of a procedure after its arguments.  A step that
+paused there would go from a clause of the `cond' back up to the line
+of the `cond', and then down to the next clause.  The code of a loop,
+which does run backwards, is not affected: a jump back lands on a
+position that is earlier in the code as well."
   (let ((table (make-hash-table)))
-    (for-each (lambda (source)
-                (when (or internal?
-                          (not (guile-internal-file? (source-file source))))
-                  (hashv-set! table (source-post-pc source) #t)))
-              (if start (find-program-sources start) '()))
+    (let loop ((sources (if start (gdn-code-sources start) '()))
+               (previous #f))
+      (when (pair? sources)
+        (let* ((source (car sources))
+               (line (source-line source)))
+          (cond
+           ((and (not internal?)
+                 (guile-internal-file? (source-file source)))
+            (loop (cdr sources) previous))
+           (else
+            (unless (and lines? previous (< line previous))
+              (hashv-set! table (source-post-pc source) line))
+            (loop (cdr sources) line))))))
     table))
 
 ;; How many of the frames outside the stepped one a step prepares to
@@ -1331,7 +1342,8 @@ and so is the apply hook unless INTO?."
     (define (look-up f)
       (call-with-values (lambda () (frame-code-extent f))
         (lambda (start end)
-          (vector start end (position-starts start internal?)))))
+          (vector start end
+                  (position-starts start internal? (not expression?))))))
     (define (aim! address info)
       (set! fp address)
       (set! start (vector-ref info 0))
@@ -1586,7 +1598,8 @@ slots hold garbage, and printing one can crash Guile."
   "Pauses at the end of a step.  TOP-FRAME? is false when FRAME is not
 the frame that is executing, but a caller that a frame is returning to;
 see pause."
-  (pause frame (format #f "Step to ~a" (frame-location frame)) "step>"
+  (pause frame (format #f "Step to ~a" (frame-location frame))
+         "step>"
          #:top-frame? top-frame?))
 
 (define (pause-here)

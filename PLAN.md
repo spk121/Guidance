@@ -1263,47 +1263,135 @@ The largest group is about what can be seen while paused.  On these
 small programs the variables on show were often fewer than the
 program has, or were not the program's at all.
 
+#### Compiling at a low optimization level
+
+Most of the first group below comes from Guile's optimizer, and a
+debugger traditionally runs its programs with little optimization.
+So Guidance now compiles at Guile's optimization level 1, with
+partial evaluation turned off as well (`%debug-optimization-level`
+and `%debug-compile-options` in `(gdn repl)`).  At that level the
+baseline compiler is used, which keeps every variable in a place of
+its own while its procedure runs.  This replaces the four
+optimizations that Phase 5 turned off at the default level.
+
+Phase 5 had set level 1 aside because its line table spoiled
+stepping.  Three things were needed to make it step well:
+
+- At level 1 two source positions can begin at one instruction: that
+  of an enclosing form, and that of the statement.  Guile's
+  `frame-source` gives the first, so a pause in a procedure's first
+  statement was reported at its `define` line.  `gdn-frame-source`
+  in `(gdn lib)` gives the last, and prefers a position in the
+  program to one in a file of Guile's.
+- `find-program-sources` returns nothing for the code of a file's
+  top level compiled this way, so Step Over went from break to break
+  there.  `gdn-code-sources` falls back to asking for the position
+  of each instruction.
+- What is left of a form after its parts carries the line that the
+  form starts on: the branch of a `cond` comes after each test.  A
+  step by lines went 4, 3, 5 through `l-cond.scm`.  It now leaves
+  out a position that is on an earlier line than the one before it
+  in the code (`position-starts`).
+
+Variables are read by `gdn-frame-variables`, which adds to what
+Guile reports the parameters at a procedure's first instruction,
+where Guile counts them as not yet defined, and leaves out the
+procedure's own `closure`.
+
+Files compiled with the old options must not be used, so the cache
+is now `$XDG_CACHE_HOME/guidance/programs-O1`, named for the
+options (`PROGRAM_CACHE` in `main.c`).
+
+Speed is not lost on the one measure taken: `(fib 30)` compiled this
+way takes 13 ms, against 14 ms at the default level, and the speed
+test passes unchanged.  Error messages from
+primitives read a little differently at this level ("Wrong type
+(expecting pair): 5"), and two tests that quoted them were loosened.
+
+Tests: REPL tests run programs of `tests/review/` and check the
+variables listed at named lines, the frame of an inner `define`, the
+lines of a file's top level, and the lines of a `cond`.
+
+Idea for later: a menu or dialog that sets the optimization options,
+level and the separate passes, for an operator who wants to debug
+the program as Guile would compile it.  The cache's name would then
+have to follow the options chosen.
+
 #### What is shown while paused
 
-- [ ] **Arguments are not shown on entering a procedure.**  Step Into
+- [x] **Arguments are not shown on entering a procedure.**  Step Into
       pauses first at the procedure's `define` line, where the
       Backtrace page lists nothing, and for some procedures still
       nothing at its first line: `(squares _)` in `d-map.scm`, with
       `lst` neither listed nor usable in an expression.  Plain Guile
       reports no bindings at those instructions either, so this may
       need the pause to be placed later rather than more to be read.
-- [ ] **A variable disappears after its last use.**  At the `_break_`
+
+      Fixed by the low optimization level and `gdn-frame-variables`:
+      `n` is listed at line 1 of `sum-to`, `lst` at line 1 of
+      `squares`.
+- [x] **A variable disappears after its last use.**  At the `_break_`
       in the base case of `b-fact.scm`, the frame is `(fact _)` and
       `n` is "Unbound variable", though the break is two lines below
       `(if (= n 0)`.  In `a-let.scm`, `base` is gone by the line
       after the one that last uses it.
-- [ ] **A variable bound to a constant never appears.**  `(border 2)`
+
+      Fixed by the low optimization level: `n` is 0 at that break,
+      and `base` stays to the end of the `let*`.
+- [x] **A variable bound to a constant never appears.**  `(border 2)`
       in the `let*` of `a-let.scm` is never listed.  Together with
       the item above and with variables appearing one step late
       (Phase 5), `(list base border total)` cannot be evaluated at
       any line of that program.
-- [ ] **A lambda's parameter is not listed.**  In `d-map.scm`, stepping
+
+      Fixed by the low optimization level: at line 7 all of `w`,
+      `h`, `base`, `border` and `total` are listed, and the
+      expression gives `(12 2 14)`.  A variable still appears one
+      line after the line that binds it.
+- [x] **A lambda's parameter is not listed.**  In `d-map.scm`, stepping
       into `(lambda (x) ...)` shows the frame as `(λ 1)`, so the
       value is known, but `x` is not in the list and is unbound in
       expressions, at both lines of the lambda.
-- [ ] **The variables of a named `let` come and go, under other
+
+      Fixed by the low optimization level: `x` is 1 at both lines.
+- [x] **The variables of a named `let` come and go, under other
       names.**  In `c-loop.scm`, `acc` is listed as `arg`; `i` is
       listed at line 6 and gone at line 7, where `(loop (+ i 1) (+
       acc i))` still uses both; `(list i acc)` is unbound at both
       pauses tried.
+
+      Fixed by the low optimization level: the loop has a frame of
+      its own, `(loop 1 0)`, with `i` and `acc` at every line.  `n`,
+      which belongs to `sum-to`, is not seen from inside the loop:
+      that is the next item.
 - [ ] **Variables of an enclosing procedure cannot be seen.**  At the
       `_break_` inside the counter of `h-closure.scm`, `count` is not
       listed and is unbound in expressions.  The list shows only
       `closure`, the procedure itself, as an "argument".
-- [ ] **A rest parameter is not shown.**  In `m-args.scm`, with
-      `#:rest more`, `more` is unbound in both calls, so an
-      expression naming all four parameters fails.  The frame label
-      shows the optional parameter as `_` while the list has its
-      value.
-- [ ] **The compiler's own variables are listed as the program's.**
+
+      Unchanged at the low optimization level, except that `closure`
+      is no longer listed.
+- [ ] **Optional and keyword parameters are not shown.**  In
+      `m-args.scm`, `(greet name #:optional (greeting "Hello") #:key
+      (punct "!") #:rest more)` lists `name` and `more` only, and the
+      frame label is `(greet "Ann" _ #:punct _ . _)`.  Plain Guile
+      shows the same label.  The code that gives a parameter its
+      default writes to the parameter's slot, and Guile takes any
+      such write to end the variable.  In code from the baseline
+      compiler the slot still holds the parameter, but nothing says
+      which code that is, and reading a slot that holds something
+      else can crash Guile.
+
+      This item was "A rest parameter is not shown": before the low
+      optimization level, `greeting` and `punct` were listed and
+      `more` was not.  Now it is the other way about.
+- [x] **The compiler's own variables are listed as the program's.**
       `arg` and `s64` in `c-loop.scm`; `ulen`, `rlen` and `slen` in
       Error mode at the `vector-ref` of `g-error.scm`, with nothing
       of the program's beside them.
+
+      Fixed by the low optimization level: none are listed in these
+      programs.
 - [ ] **Assigning to a variable at a pause does nothing, silently.**
       `(set! n 77)` in `n-mutate.scm` prints nothing and `n` stays
       10.  This is documented, since expressions see copies, but an
@@ -1350,17 +1438,23 @@ program has, or were not the program's at all.
 - [ ] **Stepping onto a `_break_` line, then stepping, pauses there
       again.**  "Step to o-nonl.scm:7", then "Break at
       o-nonl.scm:7".  The same in `k-toplevel.scm`.
-- [ ] **Stepping over a record's setter shows the line that defines
+- [x] **Stepping over a record's setter shows the line that defines
       the record.**  In `f-record.scm`, Step Over from line 10,
       `(set-point-y! p ...)`, pauses at line 2, `(define-record-type
       point`.  The setter is expanded in place and carries that
       line.  This is the same kind of thing as the `load` item of
       Phase 6, but in the program's own file.
-- [ ] **An inner `define` has no frame of its own.**  In
+
+      Fixed by the low optimization level: the steps go 9, 10, 11,
+      12.  The setter is called, not expanded in place.
+- [x] **An inner `define` has no frame of its own.**  In
       `p-inner.scm`, at the `_break_` in `inner`, the stack has
       `outer` only, `n` of `outer` is in scope, and Step Out says
       "Returned from outer".  Guile has merged the one-use inner
       procedure into the outer one.
+
+      Fixed by the low optimization level: the frame is `(inner 5)`
+      with `k`, and Step Out says "Returned from inner with 10".
 - [ ] **"Returned from the procedure".**  Step Out of an anonymous
       procedure, or of the file's top level, names nothing.
 

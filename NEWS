@@ -16,8 +16,8 @@ The first release that works as a debugger.
   in its margin) and at procedures (from the Modules page, or with
   add-trap-at-procedure-call! in the REPL) last from run to run.
   `_break_` pauses at the line that calls it; Pause (F6) pauses a
-  running program.  Programs are compiled with some optimizations off,
-  so that variables keep their names.
+  running program.  Programs are compiled with little optimization,
+  so that variables keep their names and stay visible.
 
 * Stepping.  Step Over (F10), Step Into (F11) and Step Out
   (Shift+F11) go by line, and two more buttons go by expression.

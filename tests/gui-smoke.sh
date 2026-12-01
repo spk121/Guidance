@@ -204,7 +204,7 @@ wait_for "[prompt repl>]" 2
 # A slip in an expression is just reported; an error in a procedure
 # that it calls enters error mode.
 type_line "(car 5)"
-wait_for "Wrong type argument"
+wait_for "Wrong type"
 wait_for "[prompt repl>]" 3
 refute "Entering error mode"
 type_line "(define (first-of x) (car x))"

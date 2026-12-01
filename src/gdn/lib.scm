@@ -32,6 +32,9 @@
   #:export (gdn-error-frames
             gdn-frame-frames
             guile-internal-frame?
+            gdn-frame-source
+            gdn-code-sources
+            gdn-frame-variables
             guile-internal-file?
             gdn-program-procedure?
             guidance-frame?
@@ -404,6 +407,44 @@ includes the address CODE, or #f and #f."
                    (program-debug-info-size info)))
         (values #f #f))))
 
+;; The source positions of a procedure.
+;;
+;; Guile's find-program-sources gives them for a procedure's code.  For
+;; the code of a file's top level, compiled at the level that Guidance
+;; uses, it gives none, though find-source-for-addr still knows where
+;; each instruction of that code is from.  Then the positions are
+;; found by asking it about each instruction in turn.  (Where two
+;; positions begin at one instruction, that finds only the first.)
+
+(define *code-sources* (make-hash-table))
+
+(define (gdn-code-sources start)
+  "The source positions of the procedure whose code starts at START,
+in order, as find-program-sources returns them.  Kept once found."
+  (or (hashv-ref *code-sources* start)
+      (let ((sources
+             (let ((sources (find-program-sources start)))
+               (if (pair? sources)
+                   sources
+                   (call-with-values (lambda () (code-extent start))
+                     (lambda (start end)
+                       (if (not start)
+                           '()
+                           (let loop ((addr start) (last #f) (acc '()))
+                             (if (>= addr end)
+                                 (reverse! acc)
+                                 (let ((source (false-if-exception
+                                                (find-source-for-addr addr))))
+                                   (if (and source
+                                            (not (eqv? (source-post-pc source)
+                                                       last)))
+                                       (loop (+ addr 4)
+                                             (source-post-pc source)
+                                             (cons source acc))
+                                       (loop (+ addr 4) last acc))))))))))))
+        (hashv-set! *code-sources* start sources)
+        sources)))
+
 ;; Decoding a procedure's line table from its debug information is
 ;; slow, and finding the code at a line looks at every loaded
 ;; procedure.  A procedure's code never changes once loaded, so each
@@ -417,7 +458,7 @@ to END: a list of entries (FILE LINE PC . NEXT-PC), one for each
 source position."
   (or (hashv-ref *line-tables* start)
       (let ((table
-             (let loop ((sources (find-program-sources start)) (acc '()))
+             (let loop ((sources (gdn-code-sources start)) (acc '()))
                (if (null? sources)
                    (reverse! acc)
                    (let* ((source (car sources))
@@ -432,6 +473,59 @@ source position."
                                  acc)))))))
         (hashv-set! *line-tables* start table)
         table)))
+
+;; Where a frame is.
+;;
+;; Guile's frame-source answers with one of the source positions
+;; recorded at or before the frame's instruction.  At the optimization
+;; level that Guidance compiles at, two are often recorded at the same
+;; instruction: the first for what is left of an enclosing form, such
+;; as the `define' or the `let', and the second for the statement
+;; that begins there.  frame-source gives the first, so that a
+;; program paused at the start of line 7 was said to be on line 1.
+;; Here the last of them is taken, the innermost.
+;;
+;; A frame that is not the innermost is at the instruction that its
+;; call returns to.  That is still within the call's own position:
+;; at this level a call is followed by an instruction that tidies up
+;; after it.
+
+(define *source-tables* (make-hash-table))
+
+(define (code-source-table start)
+  "The source positions of the procedure whose code starts at START,
+in order, each in the form that frame-source returns: (PC FILE LINE .
+COLUMN).  Kept once made, like the line tables."
+  (or (hashv-ref *source-tables* start)
+      (let ((table (map (lambda (source)
+                          (cons* (source-post-pc source)
+                                 (source-file source)
+                                 (source-line source)
+                                 (source-column source)))
+                        (gdn-code-sources start))))
+        (hashv-set! *source-tables* start table)
+        table)))
+
+(define (gdn-frame-source frame)
+  "Returns the source position that FRAME is at, in the form that
+frame-source returns, or #f."
+  (let ((ip (frame-instruction-pointer frame)))
+    (call-with-values (lambda () (code-extent ip))
+      (lambda (start end)
+        ;; A position in one of Guile's own files, inside a procedure
+        ;; of the program, is where a macro of Guile's, such as `load',
+        ;; was expanded: the program is on the line that uses the
+        ;; macro, the last position of its own.
+        (let loop ((sources (if start (code-source-table start) '()))
+                   (found #f)
+                   (found-own #f))
+          (if (and (pair? sources) (<= (car (car sources)) ip))
+              (loop (cdr sources)
+                    (car sources)
+                    (if (guile-internal-file? (cadr (car sources)))
+                        found-own
+                        (car sources)))
+              (or found-own found (frame-source frame))))))))
 
 (define (code-line-ranges code file line)
   "Returns the instruction ranges, as a list of absolute (START . END)
@@ -657,22 +751,179 @@ the entry just says less."
                                     "λ"))
               "" 0 0 0 (vector)))))
 
+(define (frame-arity frame)
+  (false-if-exception
+   (find-program-arity (frame-instruction-pointer frame))))
+
+(define (frame-parameter-names frame)
+  "The names of the required, optional and rest parameters of the
+procedure that FRAME runs, in order, as far as its debugging
+information says."
+  (let* ((arity (frame-arity frame))
+         (alist (if arity (arity-arguments-alist arity) '()))
+         (rest (assq-ref alist 'rest)))
+    (append (or (assq-ref alist 'required) '())
+            (or (assq-ref alist 'optional) '())
+            (if (symbol? rest) (list rest) '()))))
+
+(define (own-closure? frame name value)
+  "True for the variable named `closure' that the compiler gives a
+procedure for itself, which is no variable of the program."
+  (and (eq? name 'closure)
+       (program? value)
+       (call-with-values
+           (lambda () (code-extent (frame-instruction-pointer frame)))
+         (lambda (start end)
+           (eqv? start (program-code value))))))
+
+;; The variables of a frame.
+;;
+;; Guile's frame-bindings says which variables are defined where a
+;; frame is.  For code compiled at the level that Guidance uses, it is
+;; one instruction behind for a procedure's parameters: they are
+;; recorded as defined from the first instruction of its body, and
+;; frame-bindings counts a variable from the instruction after the one
+;; it is recorded at.  So a procedure paused at the first instruction
+;; of its body, or failing there, had no parameters.  Guidance adds
+;; the required parameters when the frame is at exactly that
+;; instruction.  They are in place by then: the instructions before
+;; it check and arrange the arguments.
+;;
+;; Only those.  For other variables the address recorded can be that
+;; of the instruction that stores the value, and until it has run the
+;; variable's place holds nothing that can be read: printing what is
+;; there has crashed Guile.
+;;
+;; On entering a procedure, before the first instruction of its body,
+;; no variable is defined at all.  The values that the procedure was
+;; called with are known, though, as frame-call-representation shows,
+;; so the required parameters are given those.
+
+(define (parameters-from-here frame)
+  "The required parameters that are defined from exactly the
+instruction that FRAME is at, as a list of #(NAME INDEX SLOT
+REPRESENTATION)."
+  (let ((arity (frame-arity frame)))
+    (if (not arity)
+        '()
+        (let ((offset (- (frame-instruction-pointer frame)
+                         (arity-low-pc arity)))
+              (required (or (assq-ref (arity-arguments-alist arity)
+                                      'required)
+                            '())))
+          (let loop ((defs (arity-definitions arity)) (index 0))
+            (cond
+             ((null? defs) '())
+             ((and (vector? (car defs))
+                   (= (vector-length (car defs)) 4)
+                   (eqv? (vector-ref (car defs) 1) offset)
+                   (eq? (vector-ref (car defs) 3) 'scm)
+                   (memq (vector-ref (car defs) 0) required))
+              (cons (vector (vector-ref (car defs) 0) index
+                            (vector-ref (car defs) 2)
+                            (vector-ref (car defs) 3))
+                    (loop (cdr defs) (1+ index))))
+             (else (loop (cdr defs) (1+ index)))))))))
+
+(define (entering-procedure? frame)
+  "True if FRAME is at the very start of its procedure."
+  (let ((arity (frame-arity frame)))
+    (and arity
+         (eqv? (frame-instruction-pointer frame) (arity-low-pc arity)))))
+
+(define (gdn-frame-variables frame top-frame? call)
+  "Returns the variables of the program in FRAME, as a list of #(NAME
+ARGUMENT? REPRESENTATION VALUE), a name at most once.  TOP-FRAME? is
+true if FRAME is the frame that is executing.  CALL is its
+frame-call-representation, or #f."
+  (let* ((argument-count (argument-binding-count frame 0))
+         (parameters (frame-parameter-names frame))
+         (variables '()))
+    (define (add! name argument? representation value)
+      (unless (or (not name)
+                  (own-closure? frame name value)
+                  (find (lambda (v) (eq? (vector-ref v 0) name)) variables))
+        (set! variables
+          (cons (vector name argument? representation value) variables))))
+    ;; What Guile says.
+    (for-each
+     (lambda (binding)
+       (when (gdn-binding-readable? frame binding)
+         (catch #t
+           (lambda ()
+             (add! (binding-name binding)
+                   (< (binding-index binding) argument-count)
+                   (binding-representation binding)
+                   (binding-ref binding)))
+           (lambda args #f))))
+     (or (false-if-exception (frame-bindings frame top-frame?)) '()))
+    ;; The required parameters, at the first instruction of the body.
+    ;; If a parameter is there already, this is not that instruction.
+    (let ((here (parameters-from-here frame))
+          (have (map (lambda (v) (vector-ref v 0)) variables)))
+      (unless (any (lambda (name) (memq name parameters)) have)
+        (for-each
+         (lambda (def)
+           (when (< (vector-ref def 2) (frame-num-locals frame))
+             (catch #t
+               (lambda ()
+                 (add! (vector-ref def 0)
+                       (< (vector-ref def 1) argument-count)
+                       (vector-ref def 3)
+                       (frame-local-ref frame (vector-ref def 2)
+                                        (vector-ref def 3))))
+               (lambda args #f))))
+         here)))
+    ;; On entry: the required parameters, from the call.
+    (when (and top-frame? (entering-procedure? frame) (pair? call))
+      (let loop ((names (or (assq-ref (arity-arguments-alist
+                                       (frame-arity frame))
+                                      'required)
+                            '()))
+                 (values (cdr call)))
+        (when (and (pair? names) (pair? values))
+          (unless (eq? (car values) '_)
+            (add! (car names) #t 'scm (car values)))
+          (loop (cdr names) (cdr values)))))
+    (reverse variables)))
+
+(define (call-with-known-arguments call frame variables)
+  "CALL, a frame-call-representation, with each required argument that
+Guile could not read, shown as _, replaced by the value of that
+parameter among VARIABLES, if it is there."
+  (if (not (pair? call))
+      call
+      (cons (car call)
+            (let loop ((arguments (cdr call))
+                       (names (frame-parameter-names frame)))
+              (cond
+               ((not (pair? arguments)) arguments)
+               ((null? names) arguments)
+               (else
+                (cons (let ((known (find (lambda (v)
+                                           (eq? (vector-ref v 0) (car names)))
+                                         variables)))
+                        (if (and (eq? (car arguments) '_) known)
+                            (vector-ref known 3)
+                            (car arguments)))
+                      (loop (cdr arguments) (cdr names)))))))))
+
 (define (frame->backtrace-entry* frame top-frame?)
   ;; A frame may be inspected at any instruction, where some of its
   ;; information may not be available, so each part falls back to a
   ;; default rather than failing.  TOP-FRAME? tells Guile that FRAME
   ;; is the innermost frame, so arguments not yet copied into local
   ;; variables can still be read, e.g. at a procedure-call trap.
-  (let* ((source (false-if-exception (frame-source frame)))
+  (let* ((source (false-if-exception (gdn-frame-source frame)))
          (file (if source (or (source:file source) "") ""))
          (line (if source (source:line-for-user source) 0))
          (col (if source (source:column source) 0))
-         (call (false-if-exception
-                (frame-call-representation frame #:top-frame? top-frame?)))
-         (nargs (if (pair? call) (call-argument-count (cdr call)) 0))
-         (bindings (or (false-if-exception
-                        (frame-bindings frame top-frame?))
-                       '())))
+         (raw-call (false-if-exception
+                    (frame-call-representation frame
+                                               #:top-frame? top-frame?)))
+         (variables (gdn-frame-variables frame top-frame? raw-call))
+         (call (call-with-known-arguments raw-call frame variables))
+         (nargs (if (pair? call) (call-argument-count (cdr call)) 0)))
     (vector
      (or (and (pair? call) (format-call call))
          (format #f "(~a)" (or (false-if-exception
@@ -683,14 +934,9 @@ the entry just says less."
      col
      nargs
      (list->vector
-      (filter-map (lambda (binding)
-                    ;; Unnamed bindings are compiler temporaries.
-                    (and (binding-name binding)
-                         (gdn-binding-readable? frame binding)
-                         (false-if-exception
-                          (unpack-binding (argument-binding-count frame nargs)
-                                          binding))))
-                  bindings)))))
+      (filter-map (lambda (variable)
+                    (false-if-exception (unpack-variable variable)))
+                  variables)))))
 
 (define* (gdn-get-backtrace frames #:optional top-frame?)
   "FRAMES is a list of frames, innermost first, as returned by
@@ -763,6 +1009,11 @@ for an argument that is not available, is a symbol, and stays _."
 ;; gdn-binding-readable?, and there is no other way to make it.
 (define frame-num-locals (@@ (system vm frame) frame-num-locals))
 
+;; Reads a local slot of a frame.  Not exported either; binding-ref is
+;; made of it, and gdn-frame-variables needs it for the variables that
+;; Guile's frame-bindings does not yet count as defined.
+(define frame-local-ref (@@ (system vm frame) frame-local-ref))
+
 (define (gdn-binding-readable? frame binding)
   "True if BINDING's slot is within FRAME, so that its value can be
 read.  A frame can have bindings beyond its locals, as Guile notes in
@@ -771,17 +1022,14 @@ of a procedure; reading one of those reads past the frame, and can
 crash Guile when the value is printed."
   (< (binding-slot binding) (frame-num-locals frame)))
 
-(define (unpack-binding argument-count binding)
-  "A binding of the backtrace, as described above.  The first
-ARGUMENT-COUNT bindings of a frame are its arguments."
-  (let ((name (binding-name binding))
-        (val (binding-ref binding)))
+(define (unpack-variable variable)
+  "A binding of the backtrace, as described above, from one of the
+variables that gdn-frame-variables returns."
+  (let ((val (vector-ref variable 3)))
     (vector
-     (if name
-         (symbol->string name)
-         "(anonymous)")
-     (< (binding-index binding) argument-count)
-     (object->string (binding-representation binding))
+     (symbol->string (vector-ref variable 0))
+     (vector-ref variable 1)
+     (object->string (vector-ref variable 2))
      (object->string val)
      (object->extra-info val))))
 
