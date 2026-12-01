@@ -1317,6 +1317,45 @@ level and the separate passes, for an operator who wants to debug
 the program as Guile would compile it.  The cache's name would then
 have to follow the options chosen.
 
+#### Where Guidance departs from what Guile reports
+
+Guidance means to present the stack as Guile has it, even where
+that is hard to interpret; what the compiler did not record is for
+Guile to add, not for the debugger to rebuild.  Four small
+departures were kept all the same.  They are listed here so that
+the decision can be thought over again.  Each is a few lines, and
+taking one out changes nothing else.
+
+- **The procedure's own `closure` variable is hidden.**  Guile
+  reports it as a local of every frame: the procedure that the frame
+  runs.  Guidance leaves it out (`own-closure?` in `(gdn lib)`).
+  Of the four this strays furthest from showing the frame as it is.
+- **Parameters are read at the first instruction of a body.**
+  Guile counts a variable from the instruction after the one it is
+  recorded at, so at that instruction a procedure has no parameters
+  yet.  Guidance reads the required ones from their places in the
+  frame (`parameters-from-here`).  Without it, a pause on a
+  procedure's first line, or an error there, shows no arguments.
+- **On entry, parameters are taken from the call.**  Before the
+  first instruction of the body no variable is defined, but Guile's
+  own frame label has the arguments.  Guidance lists the required
+  parameters with those values (the end of `gdn-frame-variables`),
+  and fills a `_` in the label from a variable it has read
+  (`call-with-known-arguments`).
+- **A step by lines skips the return to an enclosing form's line.**
+  Guile's line table puts the branch of a `cond` on the line of the
+  `cond`, after each test, so the lines really run 4, 3, 5.
+  Guidance pauses at 4 and 5 (`position-starts` in `(gdn repl)`).
+  A step by source position still stops at each.
+
+Two more are about which position a frame is reported at, not what
+it holds: where two positions begin at one instruction Guidance
+takes the last, not the first as `frame-source` does, and prefers
+one in the program to one in a file of Guile's (`gdn-frame-source`);
+and for a file's top level, where `find-program-sources` returns
+nothing, it asks for the position of each instruction
+(`gdn-code-sources`).
+
 #### What is shown while paused
 
 - [x] **Arguments are not shown on entering a procedure.**  Step Into
