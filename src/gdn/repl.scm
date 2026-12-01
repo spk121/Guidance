@@ -54,7 +54,9 @@
   #:use-module ((system foreign) #:select (sizeof))
   #:use-module (system vm vm)
   #:use-module ((system vm debug)
-                #:select (source-file source-line source-post-pc))
+                #:select (source-file source-line source-post-pc
+                          find-debug-context debug-context-base
+                          debug-context-text-base))
   #:use-module (system vm trap-state)
   #:use-module ((system vm trap-state)
                 #:select ((add-trap-at-procedure-call!
@@ -1565,22 +1567,32 @@ add-step-trap!."
                   (lambda (f) (when (program? f) (handler f #f)))))))
    step-handler))
 
+(define (top-level-code? start)
+  "True if START is where the code of a compiled file's top level
+starts.  The compiler puts that first in the file, before the code of
+any procedure in it, so it is at the start of the file's code."
+  (false-if-exception
+   (let ((context (find-debug-context start)))
+     (eqv? start (+ (debug-context-base context)
+                    (debug-context-text-base context))))))
+
 (define (frame-description frame)
   "What to call the procedure that FRAME runs, in a message: its name;
-or, if it has none, \"the top level of FILE\" for the outermost frame
-of those the program is paused in, and \"the procedure at FILE:LINE\",
-where it begins, for any other."
+or, if it has none, \"the top level of FILE\" for the code of a file's
+top level, and \"the procedure at FILE:LINE\", where it begins, for
+any other.
+
+The top level is told by its code, not by being the outermost frame of
+the program: if a file ends with a call, that is a tail call, and the
+procedure called takes the place of the top level's frame."
   (or (and=> (false-if-exception (frame-procedure-name frame))
              (lambda (name) (format #f "~a" name)))
       (false-if-exception
        (let* ((start (frame-code-extent frame))
               (sources (if start (gdn-code-sources start) '()))
-              (file (and (pair? sources) (source-file (car sources))))
-              (frames (*pause-frames*))
-              (outermost (and (pair? frames) (last frames))))
+              (file (and (pair? sources) (source-file (car sources)))))
          (and (string? file)
-              (if (and outermost
-                       (= (frame-address frame) (frame-address outermost)))
+              (if (top-level-code? start)
                   (format #f "the top level of ~a" (basename file))
                   (format #f "the procedure at ~a:~a" (basename file)
                           (1+ (source-line (car sources))))))))

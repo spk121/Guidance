@@ -1520,7 +1520,24 @@ marked in each, 0 for none, oldest first."
                         "Returned from outer with 11"
                         "Returned from the top level of p-inner.scm"))
   (check "with no value shown where there is none to speak of"
-         (not (output-contains? "#<unspecified>"))))
+         (not (output-contains? "#<unspecified>")))
+  ;; A file that ends with a call: the procedure called takes the
+  ;; place of the top level's frame, and is the outermost frame.
+  (let* ((dir (string-append (or (getenv "TMPDIR") "/tmp")
+                             "/guidance-test-" (number->string (getpid))))
+         (file (string-append dir "/ends-with-call.scm")))
+    (unless (file-exists? dir) (mkdir dir))
+    (call-with-output-file file
+      (lambda (port)
+        (display "(define (maker)\n  (lambda ()\n    (_break_)\n    7))\n\
+(define made (maker))\n(made)\n" port)))
+    (run-repl (list '(run #f) '(step-out #f) '(quit 0)) file)
+    (delete-file file)
+    (rmdir dir)
+    (check "a procedure that is the outermost frame is not the top level"
+           (and (output-contains?
+                 "Returned from the procedure at ends-with-call.scm:2 with 7")
+                (not (output-contains? "Returned from the top level"))))))
 
 (define-test "step: stepping past the last line ends the program"
   (run-repl
