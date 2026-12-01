@@ -1,7 +1,7 @@
 Guidance NEWS
 =============
 
-0.2.0 (2026-11-22), an alpha release
+0.2.0 (2026-12-01), an alpha release
 ------------------------------------
 
 The first release that works as a debugger.
@@ -16,22 +16,39 @@ The first release that works as a debugger.
   in its margin) and at procedures (from the Modules page, or with
   add-trap-at-procedure-call! in the REPL) last from run to run.
   `_break_` pauses at the line that calls it; Pause (F6) pauses a
-  running program.  Programs are compiled with little optimization,
-  so that variables keep their names and stay visible.
+  running program.  `_break_` entered at the prompt by itself does
+  nothing.
+
+* Compiling for debugging.  Programs, the modules they use, and
+  expressions at the prompt are compiled with little optimization, at
+  Guile's level 1 without partial evaluation, into a cache of
+  Guidance's own.  Variables keep their names and stay visible to the
+  end of their scope, and a named `let` or an inner `define` has a
+  frame of its own.
 
 * Stepping.  Step Over (F10), Step Into (F11) and Step Out
   (Shift+F11) go by line, and two more buttons go by expression.
-  Stepping skips Guile's own libraries.
+  Stepping skips Guile's own libraries, works at a file's top level,
+  and goes through a `cond` clause by clause.  Step Out says what it
+  returned from and with what: "Returned from the procedure at
+  counter.scm:3 with 1".
 
 * Inspecting.  In Error and Trap mode, the Backtrace page shows the
   program's stack and the arguments and local variables of each frame,
-  and expressions are evaluated in the selected frame.  `_pk_` logs
-  values on the Peek page.
+  optional and keyword parameters among them, and expressions are
+  evaluated in the selected frame.  A frame is labelled with its call
+  as it would be written: `(greet "Ann" "Hello" #:punct "!")`.
+  `_pk_` logs values on the Peek page.
+
+* Expressions at a pause see copies of local variables.  The Terminal
+  says so when a session starts and on entering Error mode, and says
+  at once when an expression assigns to a copy with `set!`.
 
 * The Terminal shows output and error output in the order they were
   written, in a monospace font, takes multi-line expressions, keeps a
   history (Up, Down, and a menu), and sends end-of-file with Ctrl+D.
-  Guile's notes about compiling are hidden.
+  Guile's notes about compiling are hidden.  A mistyped name in an
+  expression is reported once, without entering Error mode.
 
 * Safety.  Errors in a program's other threads are reported without
   disturbing Guidance, and recursion without end stops at a 256 MiB
@@ -41,6 +58,15 @@ The first release that works as a debugger.
   line numbers and marks breakpoints.  Guidance caches its own
   compiled Scheme modules, so it starts in well under a second after
   the first time.
+
+* A container image, with Guidance installed and the GTK 4 and Guile
+  development packages, is published as ghcr.io/spk121/guidance.  The
+  README says how to run Guidance from it.
+
+* The README says what Guidance shows of a paused program, where that
+  differs from what Guile reports, and what is not shown: the
+  variables of an enclosing procedure, and local variables that the
+  program assigns to.
 
 * Tests: a REPL test of the debugger core in plain Guile, and a GUI
   test on Xvfb, run by `meson test` and by GitHub Actions, with and

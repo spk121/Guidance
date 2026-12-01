@@ -56,18 +56,37 @@ push and pull request; see `.github/workflows/build.yml`.
 Container image
 ---------------
 
-The container package is published at `ghcr.io/spk121/guidance`.  Tag
-pushes publish the Git tag (with unsupported characters replaced and
-long tags truncated to Docker's 128-character limit) and `latest`.
-A manual run publishes the selected tag, or `sha-<commit>` for a branch,
-and `latest`.
+A container image with Guidance built and installed, and the GTK 4
+and Guile development packages it was built with, is published to
+this repository's packages as `ghcr.io/spk121/guidance`.
 
-    docker pull ghcr.io/spk121/guidance:latest
-    docker run --rm -it ghcr.io/spk121/guidance:latest
+To run Guidance from it on a program in the current directory, on a
+Linux desktop with an X server (or XWayland):
 
-The image starts a Bash shell with `guidance` and Guile on the PATH.
-Guidance is a graphical application; running its GUI also requires
-access to a display server from the container.
+    xhost +local:
+    docker run --rm -it \
+      -e DISPLAY -v /tmp/.X11-unix:/tmp/.X11-unix \
+      -v "$PWD":/work -w /work \
+      ghcr.io/spk121/guidance guidance program.scm
+
+`xhost +local:` lets any program on this machine, run by any of its
+users, open windows on your display, the container among them; a
+program that can do that can also watch what you type.  It stays so
+after the container has ended, until you log out or take it back
+with `xhost -local:`.  On a computer that only you use, that is of
+little account.
+The first two options of `docker run` hand the display to the
+container, and the next two put the current directory in it as
+`/work`.  Guidance warns that it cannot reach a session bus, which
+does no harm.  Without a command, the image starts a shell with
+`guidance`, `guile` and the build tools on the PATH:
+
+    docker run --rm -it ghcr.io/spk121/guidance
+
+The image is published by `.github/workflows/package.yml` when a tag
+is pushed, under the tag's name, and when the workflow is run by hand
+from the Actions page, as `sha-<commit>` for a branch.  `latest` is
+the last tag, or the last run by hand on the default branch.
 
 Running
 -------
@@ -188,7 +207,8 @@ There are a few ways to pause a program where you want to look at it.
 
 1. Call `_break_` in the program.  It is a procedure of no arguments
    that pauses the program at the line that calls it, when run by
-   Guidance.  Elsewhere it does nothing.
+   Guidance.  Elsewhere it does nothing, and nor does it when entered
+   at the prompt by itself.
 
 2. Set a breakpoint at a line, from the Source page.  The breakpoint
    can be set before the program is loaded, and it remains when the
@@ -218,13 +238,15 @@ Guidance compiles them, and the modules they use, with little
 optimization, as debuggers do: at Guile's optimization level 1, and
 without partial evaluation.  So variables keep their names and stay
 visible to the end of their scope, procedures are not merged into
-their callers, and stepping follows the lines as written.  It keeps what it compiles in a
-cache of its own, `$XDG_CACHE_HOME/guidance` or `~/.cache/guidance`,
-apart from Guile's, along with Guidance's own Scheme modules, so that
-it starts quickly after the first time.  A variable bound to the result of a call becomes
-visible one step after the line that binds it.  Guile's notes about
-compiling (";;; compiling ...") are not shown, but the compiler's
-warnings are.
+their callers, and stepping follows the lines as written.  What is
+still not shown is listed below, under "What Guidance shows of a
+paused program".
+
+Guidance keeps what it compiles in a cache of its own,
+`$XDG_CACHE_HOME/guidance` or `~/.cache/guidance`, apart from
+Guile's, along with its own Scheme modules, so that it starts quickly
+after the first time.  Guile's notes about compiling (";;; compiling
+...") are not shown, but the compiler's warnings are.
 
 The Peek log
 ------------
@@ -328,8 +350,7 @@ Known limitations
   reported and ignored.  When a run of the program ends, by itself or
   with Stop, the threads it started are ended too.
 - Which local variables can be seen at a given point is up to Guile's
-  compiler.  For example, a variable may be unavailable just after its
-  last use.
+  compiler; see "What Guidance shows of a paused program" above.
 - Breakpoints at lines match exact lines.  A line with no code, such
   as a blank line, never pauses the program.
 - Only what Guidance compiles itself is compiled for debugging.

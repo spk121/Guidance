@@ -200,14 +200,23 @@ Phase 3 notes:
 
 ### Phase 4: Packaging
 
-Packaging is dropped: Guidance is built from source with Meson.  The
-old CI workflow, its packaging manifests, and the Dockerfile were
-removed.
+Distribution packaging is dropped: Guidance is built from source with
+Meson.  The old CI workflow and its packaging manifests were removed.
+A container image has since come back, for trying Guidance without
+building it.
 
 - [x] A GitHub Actions workflow, `.github/workflows/build.yml`, that
       builds Guidance on Ubuntu 24.04 and runs `meson test`, in one job
       as is and in another with ASan and UBSan.  On failure, it keeps
       the test log as an artifact.
+- [x] A container image, from the `Dockerfile`: Guidance installed,
+      with the GTK 4 and Guile development packages.
+      `.github/workflows/package.yml` builds it, checks that Guidance
+      is installed in it, and publishes it to `ghcr.io/spk121/guidance`
+      when a tag is pushed or when run by hand.  The workflow has not
+      run yet: the first tag will be its first test.  It does not
+      check that the window draws, which was found by hand to need
+      `GSK_RENDERER=cairo`.
 
 ### Phase 5: Alpha release
 
@@ -1624,3 +1633,41 @@ changing a vector and a string at a pause; a pause in the middle of
 a line of output, which starts its message on a new line; the Source
 page marking the current line; Error mode at an error on the last
 line, with expressions evaluated there.
+
+#### Where this leaves Guidance, and what should drive the next changes
+
+With the fixes above, this is taken as the baseline for what using
+Guidance is like.  It will feel rough to someone used to GDB: a
+variable appears a line late, one that the program assigns to is not
+listed, a tail call takes away the frame that was wanted.  Most of
+that is how Guile's VM and compiler are, and Guidance shows it
+honestly rather than covering it; the README says what to expect.
+
+The items still open above are not to be worked through as a list.
+Each came from asking whether the debugger shows some feature of the
+language properly, on a program that was correct.  That is a
+question for the author of a debugger.  Nobody opens one on code
+that works.
+
+Changes from here should come from understanding the use: what can
+Guidance do to help someone understand code that is not doing what
+they expect?  One way to find out:
+
+- Write small programs with a real fault in each, of the kinds
+  people make in Scheme: an off-by-one in a named `let`; the wrong
+  clause of a `cond` taken; a variable shadowed or misspelled; a
+  mutation that happens at the wrong time; an error raised deep
+  inside `map` or a library; a wrong value returned from several
+  calls up.
+- For each, start from "the output is wrong" and find the cause with
+  Guidance.  Note how many steps it takes, and where the tool leaves
+  the operator guessing.
+- Let that decide what is done next.  It will show which of the open
+  items matter in use and which never come up, and may show needs
+  that are on no list: seeing what changed between two pauses, say,
+  or getting from an error to the line that caused it rather than
+  the line that raised it.
+
+Two ideas noted earlier wait on the same test, of whether they would
+help: a dialog to set the optimization options, and a setting in the
+window for the REPL's verbosity.

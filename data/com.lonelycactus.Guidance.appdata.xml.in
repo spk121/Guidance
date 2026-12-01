@@ -26,7 +26,7 @@
   <url type="bugtracker">https://github.com/spk121/Guidance/issues</url>
   <content_rating type="oars-1.1" />
   <releases>
-    <release version="0.2.0" date="2026-11-22" type="development">
+    <release version="0.2.0" date="2026-12-01" type="development">
       <description>
         <p>The first release that works as a debugger: breakpoints at
         lines and procedures, stepping, Pause, error mode, and
