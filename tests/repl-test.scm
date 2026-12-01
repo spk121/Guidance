@@ -243,8 +243,20 @@ in the REPL thread, as the GUI does while a program runs."
   (check "each error is reported"
          (output-order? "Wrong type" "Unbound variable: no-such-name"
                         "said so" "out of range" "→ 42"))
+  (check "an unbound name is reported once, with no warning before it"
+         (and (= 1 (count-occurrences "no-such-name"))
+              (not (output-contains? "possibly unbound"))))
   (check "error mode is not entered" (not (memq 'error (modes))))
   (check "nor announced" (not (output-contains? "Entering error mode"))))
+
+(define-test "eval: a definition still warns of an unbound variable"
+  (run-repl
+   (list '(eval "(define (calls-nothing) (no-such-helper 1))")
+         '(eval "(+ 40 2)")
+         '(quit 0)))
+  (check "the warning is shown"
+         (output-contains? "possibly unbound variable `no-such-helper'"))
+  (check "and the session goes on" (output-contains? "→ 42")))
 
 (define-test "eval: an error in a procedure, called other than last, enters error mode"
   ;; See the next test for a call that is the whole expression.

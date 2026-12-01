@@ -341,6 +341,16 @@ values."
 ;; See slip-of-the-operator?.
 (define *expression-code* #f)
 
+;; The compiler's warnings for an expression that is run at once: the
+;; usual ones, but not that of an unbound variable.  The expression
+;; fails on that variable a moment later, and the operator was told of
+;; one slip twice: "warning: possibly unbound variable `base'" and
+;; then "Unbound variable: base".  A definition keeps the warning: it
+;; is not run now, and nothing else would say.
+(define %expression-warnings
+  '(arity-mismatch format macro-use-before-definition
+    duplicate-case-datum bad-case-datum))
+
 (define (eval-form form)
   "Compiles and runs FORM in the current module, returning its values.
 Definitions are compiled as they are, so that they are made at the top
@@ -355,7 +365,10 @@ are returned."
    (else
     (let ((thunk (compile `(lambda () ,form) #:env (current-module)
                           #:optimization-level %debug-optimization-level
-                          #:opts %debug-compile-options)))
+                          #:warning-level 0
+                          #:opts (append (list #:warnings
+                                               %expression-warnings)
+                                         %debug-compile-options))))
       (set! *expression-code* (and (program? thunk) (program-code thunk)))
       (thunk)))))
 
