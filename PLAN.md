@@ -1241,3 +1241,135 @@ and while running, and removed again; `-e (@ (module) name)`,
 binary given as the program; a file with a byte that is not UTF-8;
 a program that handles SIGINT itself; the history menu; Open
 Program; `meson install`.
+
+### Phase 7: Small programs, stepped through
+
+Review date: 2026-12-01, of `master` at ed5dfe8, on Ubuntu 24.04 with
+GTK 4.14.5 and Guile 3.0.9.  Since Phase 6 `master` has gained only a
+Dockerfile and a workflow that builds a container image; the debugger
+is unchanged.  A clean build has no warnings and `meson test` passes
+5 of 5.
+
+This review asks one thing: does Guidance do what a newcomer expects
+on a ten-line program?  Sixteen such programs were written, each
+about one feature of the language, and stepped through in the
+running application with `_break_`, `_pk_`, Step Over, Step Into,
+Step Out, and expressions at the pause.  They are kept in
+`tests/review/`, named below.  Nothing crashed, no program computed
+a wrong result, and nothing hung.  What follows is a list of things
+to investigate, not of confirmed causes.
+
+The largest group is about what can be seen while paused.  On these
+small programs the variables on show were often fewer than the
+program has, or were not the program's at all.
+
+#### What is shown while paused
+
+- [ ] **Arguments are not shown on entering a procedure.**  Step Into
+      pauses first at the procedure's `define` line, where the
+      Backtrace page lists nothing, and for some procedures still
+      nothing at its first line: `(squares _)` in `d-map.scm`, with
+      `lst` neither listed nor usable in an expression.  Plain Guile
+      reports no bindings at those instructions either, so this may
+      need the pause to be placed later rather than more to be read.
+- [ ] **A variable disappears after its last use.**  At the `_break_`
+      in the base case of `b-fact.scm`, the frame is `(fact _)` and
+      `n` is "Unbound variable", though the break is two lines below
+      `(if (= n 0)`.  In `a-let.scm`, `base` is gone by the line
+      after the one that last uses it.
+- [ ] **A variable bound to a constant never appears.**  `(border 2)`
+      in the `let*` of `a-let.scm` is never listed.  Together with
+      the item above and with variables appearing one step late
+      (Phase 5), `(list base border total)` cannot be evaluated at
+      any line of that program.
+- [ ] **A lambda's parameter is not listed.**  In `d-map.scm`, stepping
+      into `(lambda (x) ...)` shows the frame as `(λ 1)`, so the
+      value is known, but `x` is not in the list and is unbound in
+      expressions, at both lines of the lambda.
+- [ ] **The variables of a named `let` come and go, under other
+      names.**  In `c-loop.scm`, `acc` is listed as `arg`; `i` is
+      listed at line 6 and gone at line 7, where `(loop (+ i 1) (+
+      acc i))` still uses both; `(list i acc)` is unbound at both
+      pauses tried.
+- [ ] **Variables of an enclosing procedure cannot be seen.**  At the
+      `_break_` inside the counter of `h-closure.scm`, `count` is not
+      listed and is unbound in expressions.  The list shows only
+      `closure`, the procedure itself, as an "argument".
+- [ ] **A rest parameter is not shown.**  In `m-args.scm`, with
+      `#:rest more`, `more` is unbound in both calls, so an
+      expression naming all four parameters fails.  The frame label
+      shows the optional parameter as `_` while the list has its
+      value.
+- [ ] **The compiler's own variables are listed as the program's.**
+      `arg` and `s64` in `c-loop.scm`; `ulen`, `rlen` and `slen` in
+      Error mode at the `vector-ref` of `g-error.scm`, with nothing
+      of the program's beside them.
+- [ ] **Assigning to a variable at a pause does nothing, silently.**
+      `(set! n 77)` in `n-mutate.scm` prints nothing and `n` stays
+      10.  This is documented, since expressions see copies, but an
+      operator who tries it is not told.  `vector-set!` and
+      `string-set!` on the same pause do change the program's data.
+- [ ] **The frame label shows strings without quotes.**
+      `(greet Bob ...)` for `(greet "Bob")`, where the Value column
+      has `"Bob"`.
+- [ ] **An unbound name in an expression is reported twice.**
+      ";;; <unknown-location>: warning: possibly unbound variable
+      `base'" and then "Unbound variable: base".
+
+#### Where it pauses, and what it says
+
+- [ ] **`_break_` as the last thing in a procedure reports the
+      caller's line.**  `i-tail.scm` has `(_break_)` on line 7, at
+      the end of `last-thing`; Guidance says "Break at
+      i-tail.scm:9", the line of `(last-thing)`.  The call is a tail
+      call, so the procedure's frame is gone when `_break_` looks
+      for its caller.
+- [ ] **`_pk_` as the last thing in a procedure reports the wrong
+      line, or none.**  In `e-peek.scm`, `(define (f x) (_pk_ x))` on
+      line 2 is logged as "e-peek.scm:3", where `f` is called.  A
+      `_pk_` that ends a lambda called by `map` or `for-each` is
+      logged with no location (`d-map.scm`, `e-peek.scm`).
+- [ ] **`(_break_)` entered at the prompt pauses inside Guidance.**
+      It says "Break at repl.scm:281" and shows `break>`.
+- [ ] **A line breakpoint in a loop pauses twice in one pass.**  A
+      breakpoint on line 7 of `c-loop.scm`, whose loop runs three
+      times, paused four times: twice between the second and third
+      `_pk_`.
+- [ ] **Step Over pauses more than once on a line.**  In
+      `k-toplevel.scm`, "Step to k-toplevel.scm:7" came twice and
+      "Step to k-toplevel.scm:8" three times.  With Step Into,
+      `c-loop.scm` gave line 2 twice and line 7 twice, `j-values.scm`
+      line 6 twice, `d-map.scm` line 2 twice.  Some of these are a
+      procedure or a loop being entered on the line it starts on;
+      the three pauses on a line that only displays a sum are not.
+- [ ] **Stepping onto a `_break_` line, then stepping, pauses there
+      again.**  "Step to o-nonl.scm:7", then "Break at
+      o-nonl.scm:7".  The same in `k-toplevel.scm`.
+- [ ] **Stepping over a record's setter shows the line that defines
+      the record.**  In `f-record.scm`, Step Over from line 10,
+      `(set-point-y! p ...)`, pauses at line 2, `(define-record-type
+      point`.  The setter is expanded in place and carries that
+      line.  This is the same kind of thing as the `load` item of
+      Phase 6, but in the program's own file.
+- [ ] **An inner `define` has no frame of its own.**  In
+      `p-inner.scm`, at the `_break_` in `inner`, the stack has
+      `outer` only, `n` of `outer` is in scope, and Step Out says
+      "Returned from outer".  Guile has merged the one-use inner
+      procedure into the outer one.
+- [ ] **"Returned from the procedure".**  Step Out of an anonymous
+      procedure, or of the file's top level, names nothing.
+
+#### Checked and working on these programs
+
+`_break_` at the top level, in procedures, in a conditional, twice in
+succession, and in a procedure defined at the prompt; `_pk_` with
+none, one and several values, returning its last, with non-ASCII
+text, nested in an expression, and from the prompt; Step Out through
+three levels of recursion with each return value shown; stepping
+through `cond`, taking the lines of the branch taken; Step Into
+through `catch`, and through `call-with-values` into both the
+producer and the consumer; records shown as `#<point x: 1 y: 2>`;
+changing a vector and a string at a pause; a pause in the middle of
+a line of output, which starts its message on a new line; the Source
+page marking the current line; Error mode at an error on the last
+line, with expressions evaluated there.

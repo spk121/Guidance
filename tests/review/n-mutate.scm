@@ -1,0 +1,8 @@
+(define (go)
+  (let ((v (vector 1 2 3))
+        (n 10)
+        (s (string-copy "abc")))
+    (_break_)
+    (display (list v n s))
+    (newline)))
+(go)

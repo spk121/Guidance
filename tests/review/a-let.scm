@@ -1,0 +1,10 @@
+(define (area w h)
+  (_break_)
+  (let* ((base (* w h))
+         (border 2)
+         (total (+ base border)))
+    (display total)
+    (newline)
+    total))
+
+(area 3 4)

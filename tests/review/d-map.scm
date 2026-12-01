@@ -1,0 +1,11 @@
+(define (squares lst)
+  (map (lambda (x)
+         (_pk_ 'square (* x x)))
+       lst))
+
+(define (go)
+  (_break_)
+  (let ((result (squares '(1 2 3))))
+    (display result)
+    (newline)))
+(go)
