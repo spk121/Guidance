@@ -203,7 +203,8 @@ There are a few ways to pause a program where you want to look at it.
 
 1. Call `_break_` in the program.  It is a procedure of no arguments
    that pauses the program at the line that calls it, when run by
-   Guidance.  Elsewhere it does nothing.
+   Guidance.  Elsewhere it does nothing, and nor does it when entered
+   at the prompt by itself.
 
 2. Set a breakpoint at a line, from the Source page.  The breakpoint
    can be set before the program is loaded, and it remains when the
@@ -233,13 +234,15 @@ Guidance compiles them, and the modules they use, with little
 optimization, as debuggers do: at Guile's optimization level 1, and
 without partial evaluation.  So variables keep their names and stay
 visible to the end of their scope, procedures are not merged into
-their callers, and stepping follows the lines as written.  It keeps what it compiles in a
-cache of its own, `$XDG_CACHE_HOME/guidance` or `~/.cache/guidance`,
-apart from Guile's, along with Guidance's own Scheme modules, so that
-it starts quickly after the first time.  A variable bound to the result of a call becomes
-visible one step after the line that binds it.  Guile's notes about
-compiling (";;; compiling ...") are not shown, but the compiler's
-warnings are.
+their callers, and stepping follows the lines as written.  What is
+still not shown is listed below, under "What Guidance shows of a
+paused program".
+
+Guidance keeps what it compiles in a cache of its own,
+`$XDG_CACHE_HOME/guidance` or `~/.cache/guidance`, apart from
+Guile's, along with its own Scheme modules, so that it starts quickly
+after the first time.  Guile's notes about compiling (";;; compiling
+...") are not shown, but the compiler's warnings are.
 
 The Peek log
 ------------
@@ -343,8 +346,7 @@ Known limitations
   reported and ignored.  When a run of the program ends, by itself or
   with Stop, the threads it started are ended too.
 - Which local variables can be seen at a given point is up to Guile's
-  compiler.  For example, a variable may be unavailable just after its
-  last use.
+  compiler; see "What Guidance shows of a paused program" above.
 - Breakpoints at lines match exact lines.  A line with no code, such
   as a blank line, never pauses the program.
 - Only what Guidance compiles itself is compiled for debugging.

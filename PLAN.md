@@ -200,14 +200,23 @@ Phase 3 notes:
 
 ### Phase 4: Packaging
 
-Packaging is dropped: Guidance is built from source with Meson.  The
-old CI workflow, its packaging manifests, and the Dockerfile were
-removed.
+Distribution packaging is dropped: Guidance is built from source with
+Meson.  The old CI workflow and its packaging manifests were removed.
+A container image has since come back, for trying Guidance without
+building it.
 
 - [x] A GitHub Actions workflow, `.github/workflows/build.yml`, that
       builds Guidance on Ubuntu 24.04 and runs `meson test`, in one job
       as is and in another with ASan and UBSan.  On failure, it keeps
       the test log as an artifact.
+- [x] A container image, from the `Dockerfile`: Guidance installed,
+      with the GTK 4 and Guile development packages.
+      `.github/workflows/package.yml` builds it, checks that Guidance
+      is installed in it, and publishes it to `ghcr.io/spk121/guidance`
+      when a tag is pushed or when run by hand.  The workflow has not
+      run yet: the first tag will be its first test.  It does not
+      check that the window draws, which was found by hand to need
+      `GSK_RENDERER=cairo`.
 
 ### Phase 5: Alpha release
 
