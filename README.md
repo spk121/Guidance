@@ -69,8 +69,12 @@ Linux desktop with an X server (or XWayland):
       -v "$PWD":/work -w /work \
       ghcr.io/spk121/guidance guidance program.scm
 
-`xhost +local:` lets programs on this machine, the container among
-them, open windows on your display; `xhost -local:` takes that back.
+`xhost +local:` lets any program on this machine, run by any of its
+users, open windows on your display, the container among them; a
+program that can do that can also watch what you type.  It stays so
+after the container has ended, until you log out or take it back
+with `xhost -local:`.  On a computer that only you use, that is of
+little account.
 The first two options of `docker run` hand the display to the
 container, and the next two put the current directory in it as
 `/work`.  Guidance warns that it cannot reach a session bus, which
