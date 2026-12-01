@@ -1678,6 +1678,22 @@ with where it was called from, and returns the last of them."
       *unspecified*
       (car (last-pair values))))
 
+(define (prompt-frame? frame)
+  "True if FRAME is not a procedure's but the prompt's: the expression
+that the operator entered, or, if that was a call of _break_ and
+nothing more, the code of Guidance that runs it.
+
+There is nothing to pause in there.  (_break_) entered at the prompt
+used to say \"Break at repl.scm:281\" and show Guidance's own frames.
+It does nothing.  A procedure that the expression calls is another
+matter: a _break_ in it pauses in it, as it does when the program
+calls it."
+  (or (guidance-frame? frame)
+      (and *expression-code*
+           (call-with-values (lambda () (frame-code-extent frame))
+             (lambda (start end)
+               (eqv? start *expression-code*))))))
+
 (define (break-in-caller)
   "Pauses the program in the caller of _break_.  This runs in the
 program, not in a VM hook, so tracing is turned off while paused, and
@@ -1690,7 +1706,7 @@ stack, so the caller is not the frame that is executing."
                          (else (loop (frame-previous frame))))))
          (caller (and break-frame (frame-previous break-frame)))
          (saved-level (vm-trace-level)))
-    (when caller
+    (when (and caller (not (prompt-frame? caller)))
       (set-vm-trace-level! 0)
       (pause caller (format #f "Break at ~a" (frame-location caller))
              "break>" #:top-frame? #f)

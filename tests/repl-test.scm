@@ -335,6 +335,23 @@ in the REPL thread, as the GUI does while a program runs."
   (check "shows the break prompt" (string-contains (prompts) "break>"))
   (check "returns to the repl afterwards" (eq? (last (modes)) 'repl)))
 
+(define-test "eval: _break_ entered at the prompt does nothing"
+  (run-repl
+   (list '(eval "(_break_)")
+         '(eval "(begin (_break_) (+ 40 2))")
+         ;; In a procedure it pauses, called from the prompt or not.
+         '(eval "(define (stops-here) (_break_) 'went-on)")
+         '(eval "(stops-here)")
+         (checkpoint "a _break_ in a procedure called at the prompt pauses"
+                     (lambda () (equal? (top-frame-call) "(stops-here)"))
+                     '(continue #f))
+         '(quit 0)))
+  (check "the expression goes on" (output-contains? "→ 42"))
+  (check "one pause, in the procedure" (= 1 (count-pauses)))
+  (check "nothing of Guidance's is named"
+         (not (output-contains? "Break at repl.scm")))
+  (check "the procedure goes on too" (output-contains? "→ went-on")))
+
 (define-test "run: Stop in trap mode abandons the program"
   (run-repl
    (list '(run #f)
