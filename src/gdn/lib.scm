@@ -825,227 +825,11 @@ REPRESENTATION)."
                     (loop (cdr defs) (1+ index))))
              (else (loop (cdr defs) (1+ index)))))))))
 
-(define (closure-from-here? frame)
-  "True if the procedure's own `closure' variable is defined from
-exactly the instruction that FRAME is at, as the parameters are at the
-first instruction of the body."
-  (let ((arity (frame-arity frame)))
-    (and arity
-         (let ((offset (- (frame-instruction-pointer frame)
-                          (arity-low-pc arity))))
-           (any (lambda (def)
-                  (and (vector? def)
-                       (= (vector-length def) 4)
-                       (eq? (vector-ref def 0) 'closure)
-                       (eqv? (vector-ref def 1) offset)
-                       (eqv? (vector-ref def 2) 0)
-                       (eq? (vector-ref def 3) 'scm)))
-                (arity-definitions arity))))))
-
 (define (entering-procedure? frame)
   "True if FRAME is at the very start of its procedure."
   (let ((arity (frame-arity frame)))
     (and arity
          (eqv? (frame-instruction-pointer frame) (arity-low-pc arity)))))
-
-;; The variables that a procedure takes from the procedures around it.
-;;
-;; A procedure made inside another, such as the body of a named let or
-;; a lambda that a procedure returns, can use the variables of the one
-;; it was made in.  Guile keeps their values in the procedure object,
-;; in the order in which its compiler met them, and keeps no record of
-;; their names.  The debugging information has nothing on them.
-;;
-;; So Guidance works the names out again.  It reads the source file,
-;; expands each form and prepares it as the compiler did, and asks the
-;; compiler's own analysis, split-closures, which variables each
-;; procedure in it takes from outside, and in what order.  A frame's
-;; procedure is found in the result by the line and column that it
-;; starts at.
-;;
-;; This is only as good as the match between the file and the code
-;; that is running.  So nothing is shown unless:
-;;
-;; - the code is in Guidance's cache of compiled files, compiled since
-;;   the source last changed, and no file compiled by someone else, in
-;;   another way, is in Guile's path for it.  Only the compiler that
-;;   Guidance uses is known to lay a procedure's variables out so;
-;; - one procedure only starts at that line and column; and
-;; - it takes as many variables as the procedure object holds.
-;;
-;; A variable that is assigned to somewhere is kept in a box, a Guile
-;; variable object, and its value is taken out of that.
-;;
-;; Expanding a file runs its macros again, and whatever it does in
-;; eval-when; that is what compiling it did.  It is done once for a
-;; file, the first time the program pauses in a procedure of it that
-;; holds something.
-
-(define (resolve-source-file file)
-  "The full name of the source file that debugging information calls
-FILE, or #f."
-  (false-if-exception
-   (cond
-    ((not (string? file)) #f)
-    ((and (absolute-file-name? file) (file-exists? file))
-     (canonicalize-path file))
-    ((search-path %load-path file) => canonicalize-path)
-    ((file-exists? file) (canonicalize-path file))
-    (else #f))))
-
-(define (compiled-elsewhere? path)
-  "True if Guile's path for compiled files has one for the source file
-PATH, which Guile would load rather than one from the cache."
-  (any (lambda (dir)
-         (let ((dir (false-if-exception (canonicalize-path dir))))
-           (and dir
-                (string-prefix? (string-append dir "/") path)
-                (let* ((relative (substring path (1+ (string-length dir))))
-                       (dot (string-rindex relative #\.))
-                       (base (if dot (substring relative 0 dot) relative)))
-                  (and (search-path %load-compiled-path
-                                    (string-append base ".go"))
-                       #t)))))
-       %load-path))
-
-(define (compiled-by-guidance? path)
-  "True if the code of the source file PATH that is running was
-compiled by Guidance: it is in the cache, no older than the source,
-and nothing takes its place."
-  (false-if-exception
-   (let ((cached (string-append %compile-fallback-path path ".go")))
-     (and (file-exists? cached)
-          (>= (stat:mtime (stat cached)) (stat:mtime (stat path)))
-          (not (compiled-elsewhere? path))))))
-
-(define (lexical-names exp)
-  "A table from each lexical variable of the Tree-IL EXP to its name."
-  (let ((names (make-hash-table))
-        (fold (@ (language tree-il) tree-il-fold))
-        (ref? (@ (language tree-il) lexical-ref?))
-        (ref-name (@ (language tree-il) lexical-ref-name))
-        (ref-gensym (@ (language tree-il) lexical-ref-gensym))
-        (set? (@ (language tree-il) lexical-set?))
-        (set-name (@ (language tree-il) lexical-set-name))
-        (set-gensym (@ (language tree-il) lexical-set-gensym)))
-    (fold (lambda (x seed)
-            (cond
-             ((ref? x) (hashq-set! names (ref-gensym x) (ref-name x)))
-             ((set? x) (hashq-set! names (set-gensym x) (set-name x))))
-            seed)
-          (lambda (x seed) seed)
-          #f
-          exp)
-    names))
-
-(define (file-closure-variables path)
-  "A table for the source file PATH: from the (LINE . COLUMN) that a
-procedure in it starts at, both counted from 0, to the list of
-variables that the procedure takes from outside, each (NAME . BOXED?),
-in the order in which the procedure object holds them; or to
-`ambiguous' if two procedures start there and differ."
-  (let ((table (make-hash-table))
-        (split-closures
-         (@@ (language tree-il compile-bytecode) split-closures))
-        (canonicalize
-         (@@ (language tree-il compile-bytecode) canonicalize))
-        (closure-code
-         (@@ (language tree-il compile-bytecode) closure-code))
-        (closure-free-vars
-         (@@ (language tree-il compile-bytecode) closure-free-vars))
-        (make-lowerer (@ (language tree-il optimize) make-lowerer))
-        (tree-il-src (@ (language tree-il) tree-il-src))
-        (compile (@ (system base compile) compile)))
-    (define (note! closure names assigned)
-      (let ((src (tree-il-src (closure-code closure)))
-            (free (map (lambda (sym)
-                         (cons (hashq-ref names sym)
-                               (and (hashq-ref assigned sym) #t)))
-                       (closure-free-vars closure))))
-        (when (and src (pair? free))
-          (let* ((key (cons (assq-ref src 'line) (assq-ref src 'column)))
-                 (had (hash-ref table key)))
-            (hash-set! table key
-                       (if (or (not had) (equal? had free))
-                           free
-                           'ambiguous))))))
-    (false-if-exception
-     (save-module-excursion
-      (lambda ()
-        (set-current-module (make-fresh-user-module))
-        (call-with-input-file path
-          (lambda (port)
-            (set-port-encoding! port (or (file-encoding port) "UTF-8"))
-            (let loop ()
-              (let ((form (read-syntax port)))
-                (unless (eof-object? form)
-                  (let* ((env (current-module))
-                         (exp (compile form #:from 'scheme #:to 'tree-il
-                                       #:env env #:warning-level 0))
-                         (lower (make-lowerer ((@ (system base compile)
-                                                 default-optimization-level))
-                                              %auto-compilation-options))
-                         (exp (canonicalize (lower exp env)))
-                         (names (lexical-names exp)))
-                    (call-with-values (lambda () (split-closures exp))
-                      (lambda (closures assigned)
-                        (for-each (lambda (closure)
-                                    (note! closure names assigned))
-                                  closures))))
-                  (loop)))))))))
-    table))
-
-;; The tables of file-closure-variables, by file name, each with the
-;; time the file was last changed.
-(define *closure-variables* (make-hash-table))
-
-(define (closure-variable-names path line column)
-  "The variables that the procedure starting at LINE and COLUMN of the
-source file PATH takes from outside, as file-closure-variables has
-them, or #f if they are not known."
-  (let* ((mtime (false-if-exception (stat:mtime (stat path))))
-         (cached (hash-ref *closure-variables* path))
-         (table (if (and cached (eqv? (car cached) mtime))
-                    (cdr cached)
-                    (let ((table (and mtime
-                                      (compiled-by-guidance? path)
-                                      (file-closure-variables path))))
-                      (hash-set! *closure-variables* path (cons mtime table))
-                      table)))
-         (found (and table (hash-ref table (cons line column)))))
-    (and (pair? found) found)))
-
-(define (frame-closure-variables frame closure)
-  "The variables that the procedure CLOSURE, which FRAME runs, takes
-from the procedures around it, as a list of (NAME . VALUE); none if
-they cannot be told for certain."
-  (or (false-if-exception
-       (let* ((start (program-code closure))
-              (count (program-num-free-variables closure))
-              (sources (if (zero? count) '() (gdn-code-sources start)))
-              (source (and (pair? sources) (car sources)))
-              (path (and source (resolve-source-file (source-file source))))
-              (names (and path
-                          (not (guile-internal-file? path))
-                          (closure-variable-names
-                           path (source-line source)
-                           (source-column source)))))
-         (if (and names (= (length names) count))
-             (let loop ((names names) (index 0) (acc '()))
-               (if (null? names)
-                   (reverse! acc)
-                   (let* ((name (caar names))
-                          (boxed? (cdar names))
-                          (held (program-free-variable-ref closure index))
-                          (acc (cond
-                                ((not (symbol? name)) acc)
-                                ((not boxed?) (acons name held acc))
-                                ((and (variable? held) (variable-bound? held))
-                                 (acons name (variable-ref held) acc))
-                                (else acc))))
-                     (loop (cdr names) (1+ index) acc))))
-             '())))
-      '()))
 
 (define (gdn-frame-variables frame top-frame? call)
   "Returns the variables of the program in FRAME, as a list of #(NAME
@@ -1054,18 +838,13 @@ true if FRAME is the frame that is executing.  CALL is its
 frame-call-representation, or #f."
   (let* ((argument-count (argument-binding-count frame 0))
          (parameters (frame-parameter-names frame))
-         (variables '())
-         ;; The procedure that FRAME runs, once Guile has named it.
-         (closure #f))
+         (variables '()))
     (define (add! name argument? representation value)
-      (cond
-       ((not name) #f)
-       ((own-closure? frame name value)
-        (set! closure value))
-       ((find (lambda (v) (eq? (vector-ref v 0) name)) variables) #f)
-       (else
+      (unless (or (not name)
+                  (own-closure? frame name value)
+                  (find (lambda (v) (eq? (vector-ref v 0) name)) variables))
         (set! variables
-          (cons (vector name argument? representation value) variables)))))
+          (cons (vector name argument? representation value) variables))))
     ;; What Guile says.
     (for-each
      (lambda (binding)
@@ -1106,25 +885,6 @@ frame-call-representation, or #f."
           (unless (eq? (car values) '_)
             (add! (car names) #t 'scm (car values)))
           (loop (cdr names) (cdr values)))))
-    ;; Last, what the procedure takes from the procedures around it,
-    ;; where a variable of its own does not have the name.  It can
-    ;; hold itself, as the body of a named let does to call itself
-    ;; again; that is left out.
-    ;; Guile does not name the procedure on entry, nor at the first
-    ;; instruction of the body.  It is in the frame's first place at
-    ;; both: that is where a call puts it.
-    (unless closure
-      (when (and (or (and top-frame? (entering-procedure? frame))
-                     (closure-from-here? frame))
-                 (positive? (frame-num-locals frame)))
-        (let ((value (false-if-exception (frame-local-ref frame 0 'scm))))
-          (when (own-closure? frame 'closure value)
-            (set! closure value)))))
-    (when closure
-      (for-each (lambda (variable)
-                  (unless (eq? (cdr variable) closure)
-                    (add! (car variable) #f 'scm (cdr variable))))
-                (frame-closure-variables frame closure)))
     (reverse variables)))
 
 (define (call-with-known-arguments call frame variables)
