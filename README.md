@@ -271,8 +271,9 @@ Known limitations
   than under Guile, and a little differently: a fault that depends on
   the optimizer's inlining may not show, and the messages of some
   errors are worded differently.
-- Optional and keyword parameters are not listed among a frame's
-  variables, and variables of an enclosing procedure are not either.
+- Variables of an enclosing procedure are not listed among a
+  frame's variables.  Optional and keyword parameters are listed
+  only in code that Guidance compiled itself.
 - While a program runs, Guile's port procedures are its versions
   written in Scheme, and standard input is non-blocking.  A program
   that reads file descriptor 0 by other means can see "would block".

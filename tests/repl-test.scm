@@ -1226,6 +1226,90 @@ marked in each, 0 for none, oldest first."
   (check "it can be used in an expression"
          (output-contains? "→ (is #t)")))
 
+(define-test "variables: optional and keyword parameters"
+  (run-repl
+   (list '(run #f)
+         (checkpoint "defaults are shown where nothing was given"
+                     (lambda ()
+                       (and (equal? (top-frame-bindings
+                                     '("name" "greeting" "punct" "more"))
+                                    '("\"Ann\"" "\"Hello\"" "\"!\"" "()"))
+                            (equal? (top-frame-call)
+                                    "(greet\n  \"Ann\"\n  \"Hello\"\n  \
+#:punct\n  \"!\")")))
+                     '(eval "(list 'all name greeting punct more)"))
+         '(continue #f)
+         (checkpoint "and what was given, where it was"
+                     (lambda ()
+                       (and (equal? (top-frame-bindings
+                                     '("name" "greeting" "punct"))
+                                    '("\"Bob\"" "\"Hi\"" "\"?\""))
+                            (equal? (top-frame-call)
+                                    "(greet\n  \"Bob\"\n  \"Hi\"\n  \
+#:punct\n  \"?\")")))
+                     '(continue #f))
+         '(quit 0))
+   (review-program "m-args.scm"))
+  (check "they can be used in an expression"
+         (output-contains? "→ (all \"Ann\" \"Hello\" \"!\" ())")))
+
+(define-test "variables: a module compiled elsewhere is shown as Guile has it"
+  ;; Optional and keyword parameters are read from their places only
+  ;; in code that Guidance compiled.  A module found already compiled,
+  ;; here with full optimization, may keep other things there.
+  (define dir (string-append (or (getenv "TMPDIR") "/tmp")
+                             "/guidance-test-" (number->string (getpid))))
+  (define source (string-append dir "/elsewhere/scaled.scm"))
+  (define compiled (string-append dir "/go/elsewhere/scaled.go"))
+  (define main (string-append dir "/use-scaled.scm"))
+  (define saved-load-path %load-path)
+  (define saved-compiled-path %load-compiled-path)
+  (for-each (lambda (d) (unless (file-exists? d) (mkdir d)))
+            (list dir (string-append dir "/elsewhere")
+                  (string-append dir "/go")
+                  (string-append dir "/go/elsewhere")))
+  (call-with-output-file source
+    (lambda (port)
+      (write '(define-module (elsewhere scaled) #:export (scale)) port)
+      (write '(define* (scale x #:optional (factor 2.5) #:key (shift 1))
+                (let ((r (+ (* x factor) shift)))
+                  ((@ (gdn repl) _break_))
+                  (sqrt r)))
+             port)))
+  (call-with-output-file main
+    (lambda (port)
+      (write '(use-modules (elsewhere scaled)) port)
+      (write '(begin (display (scale 4.0)) (newline)) port)))
+  (set! %load-path (cons dir %load-path))
+  ((@ (system base compile) compile-file)
+   source #:output-file compiled #:optimization-level 2)
+  ;; Compiling the file made its module, empty, in this process;
+  ;; forget it, so that the program loads the compiled file.
+  (hashq-remove! (module-submodules (resolve-module '(elsewhere) #f))
+                 'scaled)
+  (set! %load-compiled-path
+    (cons (string-append dir "/go") %load-compiled-path))
+  (run-repl
+   (list '(run #f)
+         (checkpoint "the parameters are not read from their places"
+                     (lambda ()
+                       (and (string-prefix? "(scale" (top-frame-call))
+                            (not (top-frame-binding "factor"))
+                            (not (top-frame-binding "shift"))))
+                     '(continue #f))
+         '(quit 0))
+   main)
+  (set! %load-path saved-load-path)
+  (set! %load-compiled-path saved-compiled-path)
+  (for-each (lambda (f) (false-if-exception (delete-file f)))
+            (list source compiled main))
+  (for-each (lambda (d) (false-if-exception (rmdir d)))
+            (list (string-append dir "/go/elsewhere")
+                  (string-append dir "/go")
+                  (string-append dir "/elsewhere")
+                  dir))
+  (check "the program runs to its end" (output-contains? "3.3166")))
+
 (define-test "step: an inner define has a frame of its own"
   (run-repl
    (list '(run #f)

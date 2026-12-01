@@ -1321,7 +1321,7 @@ have to follow the options chosen.
 
 Guidance means to present the stack as Guile has it, even where
 that is hard to interpret; what the compiler did not record is for
-Guile to add, not for the debugger to rebuild.  Four small
+Guile to add, not for the debugger to rebuild.  Five small
 departures were kept all the same.  They are listed here so that
 the decision can be thought over again.  Each is a few lines, and
 taking one out changes nothing else.
@@ -1331,7 +1331,7 @@ taking one out changes nothing else.
   runs.  Guidance leaves it out (`own-closure?` in `(gdn lib)`).
   It is told by its place, the frame's first, as well as its name,
   so a parameter of the program's that is named `closure` is kept.
-  Of the four this strays furthest from showing the frame as it is.
+  It is the plainest case of not showing the frame as it is.
 - **Parameters are read at the first instruction of a body.**
   Guile counts a variable from the instruction after the one it is
   recorded at, so at that instruction a procedure has no parameters
@@ -1349,6 +1349,17 @@ taking one out changes nothing else.
   `cond`, after each test, so the lines really run 4, 3, 5.
   Guidance pauses at 4 and 5 (`position-starts` in `(gdn repl)`).
   A step by source position still stops at each.
+
+- **Optional and keyword parameters are read from their places.**
+  Guile gives a parameter up once an instruction has stored into
+  its place, as the code for a default does.  In code compiled by
+  Guidance, whose compiler keeps each variable in one place,
+  Guidance reads the place all the same (`optional-parameters`),
+  and puts the values in the label.  Whether code is Guidance's is
+  judged from files, not known: see `compiled-by-guidance?`.  A
+  wrong judgment could show a wrong value, or crash Guile when the
+  value is printed.  A program that loads a compiled file by name,
+  with `load-compiled`, would be one way to it.
 
 Two more are about which position a frame is reported at, not what
 it holds: where two positions begin at one instruction Guidance
@@ -1425,7 +1436,7 @@ nothing, it asks for the position of each instruction
       equivalent of gcc's `-g3`.  Until then Guidance shows what the
       frames hold, even where that is hard to interpret.  The README
       lists this among the limits.
-- [ ] **Optional and keyword parameters are not shown.**  In
+- [x] **Optional and keyword parameters are not shown.**  In
       `m-args.scm`, `(greet name #:optional (greeting "Hello") #:key
       (punct "!") #:rest more)` lists `name` and `more` only, and the
       frame label is `(greet "Ann" _ #:punct _ . _)`.  Plain Guile
@@ -1439,6 +1450,22 @@ nothing, it asks for the position of each instruction
       This item was "A rest parameter is not shown": before the low
       optimization level, `greeting` and `punct` were listed and
       `more` was not.  Now it is the other way about.
+
+      Fixed.  In code that Guidance compiled, these parameters are
+      read from their places in the frame (`optional-parameters` in
+      `(gdn lib)`), and the frame label has their values:
+      `(greet "Ann" "Hello" #:punct "!")`.  Guidance takes code to
+      be its own unless the source file is one of Guile's, has no
+      name, or has a compiled file in Guile's path for compiled
+      files, which Guile would have loaded instead
+      (`compiled-by-guidance?`).  Elsewhere the frame is shown as
+      Guile has it.  A parameter that was not given, and whose
+      default is not stored yet, is left out.  With keywords, the
+      label leaves off the rest, which is the same arguments again.
+
+      Tests: `m-args.scm` with and without the arguments given, and
+      a module compiled beforehand with full optimization, whose
+      parameters are left alone.
 - [x] **The compiler's own variables are listed as the program's.**
       `arg` and `s64` in `c-loop.scm`; `ulen`, `rlen` and `slen` in
       Error mode at the `vector-ref` of `g-error.scm`, with nothing
