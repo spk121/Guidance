@@ -3,7 +3,7 @@ name: Publish container package
 on:
   push:
     tags:
-      - '*'
+      - '**'
   workflow_dispatch:
 
 permissions:

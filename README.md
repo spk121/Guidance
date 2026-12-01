@@ -57,9 +57,10 @@ Container image
 ---------------
 
 The container package is published at `ghcr.io/spk121/guidance`.  Tag
-pushes publish the Git tag (with characters unsupported by Docker tags
-replaced by `-`) and `latest`.  A manual run publishes `sha-<commit>`
-and `latest` for the selected ref.
+pushes publish the Git tag (with unsupported characters replaced and
+long tags truncated to Docker's 128-character limit) and `latest`.
+A manual run publishes the selected tag, or `sha-<commit>` for a branch,
+and `latest`.
 
     docker pull ghcr.io/spk121/guidance:latest
     docker run --rm -it ghcr.io/spk121/guidance:latest
