@@ -334,9 +334,12 @@ values."
 
 (define (definition? form)
   (and (pair? form)
-       (memq (car form) '(define define-public define-syntax
-                          define-syntax-rule define-module use-modules
-                          define-record-type define-values))))
+       (memq (car form) '(define define-public define* define*-public
+                          define-once define-inlinable define-values
+                          define-syntax define-syntax-rule
+                          define-syntax-parameter define-macro defmacro
+                          define-module use-modules
+                          define-record-type))))
 
 ;; The address of the code of the expression that eval-form is
 ;; running, or #f for a definition, which has no procedure of its own.

@@ -255,6 +255,16 @@ in the REPL thread, as the GUI does while a program runs."
   (check "error mode is not entered" (not (memq 'error (modes))))
   (check "nor announced" (not (output-contains? "Entering error mode"))))
 
+(define-test "eval: define* and its kin are definitions"
+  (run-repl
+   (list '(eval "(define* (scaled x #:optional (by 2)) (* x by))")
+         '(eval "(define-once only-once 5)")
+         '(eval "(list (scaled 4) (scaled 4 10) only-once)")
+         '(quit 0)))
+  (check "they are made at the top level, and can be used"
+         (output-contains? "→ (8 40 5)"))
+  (check "with no complaint" (not (output-contains? "syntax-error"))))
+
 (define-test "eval: a definition still warns of an unbound variable"
   (run-repl
    (list '(eval "(define (calls-nothing) (no-such-helper 1))")
