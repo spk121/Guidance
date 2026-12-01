@@ -56,18 +56,33 @@ push and pull request; see `.github/workflows/build.yml`.
 Container image
 ---------------
 
-The container package is published at `ghcr.io/spk121/guidance`.  Tag
-pushes publish the Git tag (with unsupported characters replaced and
-long tags truncated to Docker's 128-character limit) and `latest`.
-A manual run publishes the selected tag, or `sha-<commit>` for a branch,
-and `latest`.
+A container image with Guidance built and installed, and the GTK 4
+and Guile development packages it was built with, is published to
+this repository's packages as `ghcr.io/spk121/guidance`.
 
-    docker pull ghcr.io/spk121/guidance:latest
-    docker run --rm -it ghcr.io/spk121/guidance:latest
+To run Guidance from it on a program in the current directory, on a
+Linux desktop with an X server (or XWayland):
 
-The image starts a Bash shell with `guidance` and Guile on the PATH.
-Guidance is a graphical application; running its GUI also requires
-access to a display server from the container.
+    xhost +local:
+    docker run --rm -it \
+      -e DISPLAY -v /tmp/.X11-unix:/tmp/.X11-unix \
+      -v "$PWD":/work -w /work \
+      ghcr.io/spk121/guidance guidance program.scm
+
+`xhost +local:` lets programs on this machine, the container among
+them, open windows on your display; `xhost -local:` takes that back.
+The first two options of `docker run` hand the display to the
+container, and the next two put the current directory in it as
+`/work`.  Guidance warns that it cannot reach a session bus, which
+does no harm.  Without a command, the image starts a shell with
+`guidance`, `guile` and the build tools on the PATH:
+
+    docker run --rm -it ghcr.io/spk121/guidance
+
+The image is published by `.github/workflows/package.yml` when a tag
+is pushed, under the tag's name, and when the workflow is run by hand
+from the Actions page, as `sha-<commit>` for a branch.  `latest` is
+the last tag, or the last run by hand on the default branch.
 
 Running
 -------
