@@ -1507,7 +1507,9 @@ nothing, it asks for the position of each instruction
       Fixed: an expression that is run at once is compiled without
       the unbound-variable warning (`%expression-warnings` in `(gdn
       repl)`); the other warnings stay, and a definition keeps this
-      one.
+      one.  An expression entered at a pause, which is compiled
+      with the frame's variables around it, is compiled the same
+      way.
 
 #### Where it pauses, and what it says
 

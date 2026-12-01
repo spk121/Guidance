@@ -404,8 +404,15 @@ the program.  Definitions are evaluated at the top level instead."
      ((or (null? locals) (any definition? forms))
       (eval-forms str))
      (else
+      (set! *assigned-copies* (assigned-names forms (map car locals)))
+      ;; Compiled as eval-form compiles an expression, and without
+      ;; the warning of an unbound variable, for the same reason.
       (apply (compile `(lambda ,(map car locals) ,@forms)
-                      #:env (current-module))
+                      #:env (current-module)
+                      #:optimization-level %debug-optimization-level
+                      #:warning-level 0
+                      #:opts (append (list #:warnings %expression-warnings)
+                                     %debug-compile-options))
              (map cdr locals))))))
 
 (define (eval-and-print str)
