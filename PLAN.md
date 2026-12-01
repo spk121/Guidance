@@ -1428,13 +1428,19 @@ have to follow the options chosen.
       breakpoint on line 7 of `c-loop.scm`, whose loop runs three
       times, paused four times: twice between the second and third
       `_pk_`.
-- [ ] **Step Over pauses more than once on a line.**  In
+- [x] **Step Over pauses more than once on a line.**  In
       `k-toplevel.scm`, "Step to k-toplevel.scm:7" came twice and
       "Step to k-toplevel.scm:8" three times.  With Step Into,
       `c-loop.scm` gave line 2 twice and line 7 twice, `j-values.scm`
       line 6 twice, `d-map.scm` line 2 twice.  Some of these are a
       procedure or a loop being entered on the line it starts on;
       the three pauses on a line that only displays a sum are not.
+
+      Fixed.  A step over a line that calls `_break_` pauses at the
+      break, and was left pending; it ended later, together with the
+      next step, and each such leftover added a pause.  `pause` now
+      gives up any step that has not ended.  The pauses that remain
+      with Step Into are entries to a procedure or a loop.
 - [ ] **Stepping onto a `_break_` line, then stepping, pauses there
       again.**  "Step to o-nonl.scm:7", then "Break at
       o-nonl.scm:7".  The same in `k-toplevel.scm`.

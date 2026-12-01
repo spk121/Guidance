@@ -1193,6 +1193,29 @@ marked in each, 0 for none, oldest first."
   (check "step-out returns from inner"
          (output-contains? "Returned from inner with 10")))
 
+(define-test "step: the lines of a file's top level, each once"
+  (run-repl
+   (append (list '(run #f)) (steps 13 'step) (list '(quit 0)))
+   (review-program "k-toplevel.scm"))
+  (check "steps go from line to line, and breaks pause too"
+         (output-order? "Break at k-toplevel.scm:3"
+                        "Step to k-toplevel.scm:4"
+                        "Step to k-toplevel.scm:5"
+                        "Step to k-toplevel.scm:6"
+                        "Break at k-toplevel.scm:6"
+                        "Step to k-toplevel.scm:7"
+                        "Break at k-toplevel.scm:7"
+                        "Step to k-toplevel.scm:8"
+                        "Step to k-toplevel.scm:9"
+                        "Step to k-toplevel.scm:10"
+                        "Break at k-toplevel.scm:10"
+                        "Step to k-toplevel.scm:11"
+                        "Step to k-toplevel.scm:12"))
+  (check "a step that a break interrupts does not pause again later"
+         (and (= 1 (count-occurrences "Step to k-toplevel.scm:7"))
+              (= 1 (count-occurrences "Step to k-toplevel.scm:8"))
+              (= 1 (count-occurrences "Step to k-toplevel.scm:9")))))
+
 (define-test "step: a cond is stepped clause by clause"
   (run-repl
    (append (list '(run #f)) (steps 3 'step)

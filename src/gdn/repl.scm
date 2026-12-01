@@ -1541,7 +1541,14 @@ continue, step, or stop.  TOP-FRAME? says whether FRAME is the frame
 that is executing, as it is when an instruction or apply hook fires.
 It must be false for a caller whose callee's frame is still on the
 stack: Guile then lists the values the pending call will define, whose
-slots hold garbage, and printing one can crash Guile."
+slots hold garbage, and printing one can crash Guile.
+
+A step that has not ended is given up.  The program can pause for
+another reason first: a step over a line that calls _break_ pauses
+there.  Left pending, that step would end later, as well as whatever
+step the operator takes from here, and the program would pause twice
+at one place."
+  (cancel-pending-steps!)
   (let ((frames (or (false-if-exception (gdn-frame-frames frame %stack-tag))
                     (list frame))))
     (set! *selected-frame* 0)
