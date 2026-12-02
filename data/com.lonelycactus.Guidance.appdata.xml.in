@@ -16,12 +16,6 @@
     traps, the program's threads, the loaded modules, and the
     process's environment.</p>
   </description>
-  <screenshots>
-    <screenshot type="default">
-      <caption>The stack and variables of a paused program</caption>
-      <image>https://raw.githubusercontent.com/spk121/Guidance/master/data/screenshots/backtrace.png</image>
-    </screenshot>
-  </screenshots>
   <url type="homepage">https://github.com/spk121/Guidance</url>
   <url type="bugtracker">https://github.com/spk121/Guidance/issues</url>
   <content_rating type="oars-1.1" />
