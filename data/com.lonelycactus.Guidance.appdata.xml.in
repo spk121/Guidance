@@ -21,6 +21,14 @@
       <caption>The stack and variables of a paused program</caption>
       <image>https://raw.githubusercontent.com/spk121/Guidance/master/data/screenshots/backtrace.png</image>
     </screenshot>
+    <screenshot>
+      <caption>The paused line and a breakpoint on the Source page</caption>
+      <image>https://raw.githubusercontent.com/spk121/Guidance/master/data/screenshots/source.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Expressions, steps and a return in the Terminal</caption>
+      <image>https://raw.githubusercontent.com/spk121/Guidance/master/data/screenshots/terminal.png</image>
+    </screenshot>
   </screenshots>
   <url type="homepage">https://github.com/spk121/Guidance</url>
   <url type="bugtracker">https://github.com/spk121/Guidance/issues</url>

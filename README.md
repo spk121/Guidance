@@ -171,6 +171,13 @@ shows which mode it is in.
    buttons to step by expression: to the next source position, which
    can be finer than a line.
 
+Here `tests/programs/inventory.scm` has paused at its `_break_`.  An
+expression shows three of the frame's variables, an assignment to one
+is answered with a reminder that it is a copy, two steps go on by
+line, and Step Out returns to the caller with the value:
+
+![The Terminal page during a session](data/screenshots/terminal.png)
+
 Pages
 -----
 
@@ -230,6 +237,11 @@ There are a few ways to pause a program where you want to look at it.
    procedure it is Guile's own, a trap for that one procedure object.
 
 5. Press Pause (F6) while the program runs.
+
+The Source page of the same program, paused at the `_break_` on line
+10, with a breakpoint set on line 17 by a click in the margin:
+
+![The Source page, with the paused line and a breakpoint](data/screenshots/source.png)
 
 Breakpoints work with compiled code.  Programs run by Guidance are
 compiled automatically, as Guile does by default.
