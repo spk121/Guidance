@@ -308,6 +308,7 @@ frame_setup (G_GNUC_UNUSED GtkListItemFactory *factory,
   label = GTK_LABEL (gtk_button_get_child (button));
   gtk_label_set_xalign (label, 0);
   gtk_label_set_width_chars (label, 16);
+  gtk_label_set_ellipsize (label, PANGO_ELLIPSIZE_END);
   gtk_list_item_set_child (list_item, GTK_WIDGET (button));
 
   connect_row_button (button, G_CALLBACK (frame_button_clicked), user_data,
@@ -329,8 +330,6 @@ frame_bind (G_GNUC_UNUSED GtkListItemFactory *factory,
   obj = gtk_list_item_get_item (list_item);
   info = GDN_FRAME_INFO (obj);
   gtk_label_set_text (label, gdn_frame_info_get_name (info));
-  if (label)
-    gtk_label_set_ellipsize (label, PANGO_ELLIPSIZE_END);
 }
 
 static void
