@@ -2344,13 +2344,22 @@ seen, in the tests' harness or in Guidance itself.
 What ends the REPL, after which the window echoes what is typed and
 nothing answers:
 
-- [ ] **A value that cannot be printed.**  A record whose printer
+- [x] **A value that cannot be printed.**  A record whose printer
       raises an error, returned by an expression at the prompt, ends
       the REPL: `print-return-values` is outside every handler.  As a
       local variable at a pause, it costs the frame its whole entry
       on the Backtrace page: the call, the location and every other
       variable.  Given to `_pk_`, the peek is lost and the printer's
       error is raised in the program.
+
+      Fixed: `gdn-object->string` writes a value and cannot fail; where
+      the printer fails it gives `#<a value that cannot be printed>`.
+      Results, the arguments and variables of a frame, peeks and the
+      values that Step Out reports are written with it.  An error
+      whose arguments cannot be printed is reported as that.  Seen:
+      the result is shown as such and the REPL goes on; the frame
+      keeps its call and its other variables; the peek is logged and
+      `_pk_` returns the value.
 - [ ] **`--use-srfi=9999`.**  "Guile has exited.  Key: misc-error
       Args: (#f "no code for module ~S" ((srfi srfi-9999)) #f)".
       `gdn-top-repl` applies the command line outside every handler.

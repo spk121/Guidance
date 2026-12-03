@@ -1900,6 +1900,73 @@ seconds the step took, or #f if it was stopped."
     (check "the line ran" (output-contains? "= mapped"))))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+;; Wrong usage
+;;
+;; What the REPL and the procedures that it exports do when they are
+;; given the wrong thing: by the operator, by the program, or in a
+;; request.  Whatever it is, the REPL has to go on.
+
+(define %unprintable "#<a value that cannot be printed>")
+
+;; Defines make-bad, which makes a record whose printer fails.
+(define %define-make-bad
+  (list '(eval "(use-modules (srfi srfi-9) (srfi srfi-9 gnu))")
+        '(eval "(define-record-type bad (make-bad) bad?)")
+        '(eval "(set-record-type-printer! bad
+                  (lambda (record port) (error \"no printer\")))")))
+
+(define-test "misuse: a value that cannot be printed, as a result"
+  (run-repl (append %define-make-bad
+                    (list '(eval "(make-bad)")
+                          '(eval "(values 1 (make-bad) 3)")
+                          '(eval "'alive")
+                          '(quit 0))))
+  (check "says so in its place"
+         (output-order? (string-append "→ " %unprintable)
+                        "→ 1" (string-append "→ " %unprintable) "→ 3"))
+  (check "the REPL goes on" (output-contains? "→ alive")))
+
+(define-test "misuse: a value that cannot be printed, in a frame"
+  (run-repl
+   (append %define-make-bad
+           (list '(eval "(define (f x y) (_break_) (list x y))")
+                 '(eval "(f 1 (make-bad))")
+                 (checkpoint "the frame keeps its call"
+                             (lambda ()
+                               (string-prefix? "(f" (top-frame-call)))
+                             '(wake #f))
+                 (checkpoint "and its other variable"
+                             (lambda () (equal? (top-frame-binding "x") "1"))
+                             '(wake #f))
+                 (checkpoint "and says what it cannot print"
+                             (lambda ()
+                               (equal? (top-frame-binding "y") %unprintable))
+                             '(continue #f))
+                 '(quit 0))))
+  (check "the program goes on" (output-contains? "The REPL has ended")))
+
+(define-test "misuse: a value that cannot be printed, in a peek"
+  (run-repl (append %define-make-bad
+                    (list '(eval "(bad? (_pk_ 1 (make-bad)))")
+                          '(quit 0))))
+  (check "the peek is logged"
+         (member (string-append "(1 " %unprintable ")") (peeks)))
+  (check "and the value returned" (output-contains? "→ #t")))
+
+(define-test "misuse: a value that cannot be printed, in an error"
+  (run-repl (append %define-make-bad
+                    (list '(eval "(error \"bad thing:\" (make-bad))")
+                          '(eval "(throw 'oops (make-bad))")
+                          '(eval "'alive")
+                          '(quit 0))))
+  ;; The first in Guile's words, from display-error.
+  (check "the errors are reported"
+         (output-order? "bad thing: Error while printing exception."
+                        "Uncaught exception oops, whose arguments \
+cannot be printed"))
+  (check "the REPL goes on" (output-contains? "→ alive")))
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 (format #t "~%~a known failure~:p, not counted~%" *known-failures*)
 (format #t "~a failure~:p~%" *failures*)

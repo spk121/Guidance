@@ -51,6 +51,7 @@
             gdn-binding-readable?
             gdn-parse-command-line
             gdn-get-backtrace
+            gdn-object->string
             gdn-get-environment))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
@@ -1157,6 +1158,18 @@ REPL: show it as such, rather than as (λ)."
                (zero? (vector-ref entry 4)))
       (vector-set! entry 0 "(top level)"))))
 
+;; What stands for a value that could not be written.
+(define %unprintable "#<a value that cannot be printed>")
+
+(define (gdn-object->string x)
+  "X as `write' shows it, in a string.  This does not fail.  A value
+can have a printer of its own, as a record type can be given one, and
+that printer can raise an error; the string then says so, in place of
+the value."
+  (catch #t
+    (lambda () (object->string x))
+    (lambda args %unprintable)))
+
 (define (object->extra-info x)
   (cond
    ;; ((procedure? x)
@@ -1166,7 +1179,7 @@ REPL: show it as such, rather than as (λ)."
    ;; ((and (variable? x) (not (variable-bound? x)))
    ;;  "undefined")
    ((fluid? x)
-    (object->string (or (false-if-exception (fluid-ref x)) "unbound")))
+    (gdn-object->string (or (false-if-exception (fluid-ref x)) "unbound")))
    (else
     "")))
 
@@ -1188,13 +1201,13 @@ for an argument that is not available, is a symbol, and stays _."
          ((pair? args)
           (newline)
           (display "  ")
-          (write (car args))
+          (display (gdn-object->string (car args)))
           (loop (cdr args)))
          ((null? args) #t)
          (else
           (newline)
           (display "  . ")
-          (write args))))
+          (display (gdn-object->string args)))))
       (display ")"))))
 
 ;; The number of local slots in a frame.  Guile does not export this,
@@ -1222,8 +1235,8 @@ variables that gdn-frame-variables returns."
     (vector
      (symbol->string (vector-ref variable 0))
      (vector-ref variable 1)
-     (object->string (vector-ref variable 2))
-     (object->string val)
+     (gdn-object->string (vector-ref variable 2))
+     (gdn-object->string val)
      (object->extra-info val))))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;

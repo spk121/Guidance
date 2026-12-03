@@ -295,7 +295,20 @@ the current error port and *unspecified* is returned."
 
 (define (print-exception-message port key args)
   "Displays a one-line description of an exception, which was thrown
-with KEY and ARGS."
+with KEY and ARGS.  This does not fail: if the description cannot be
+made, because one of ARGS has a printer that fails, it says only that
+much."
+  (display
+   (catch #t
+     (lambda ()
+       (call-with-output-string
+         (lambda (port) (describe-exception port key args))))
+     (lambda _
+       (format #f "Uncaught exception ~a, whose arguments cannot be \
+printed~%" (gdn-object->string key))))
+   port))
+
+(define (describe-exception port key args)
   (cond
    ;; (who message form subform)
    ((and (eq? key 'syntax-error) (= (length args) 4))
@@ -320,7 +333,7 @@ can tell two prompts that arrive together apart."
 values."
   (for-each (lambda (val)
               (unless (unspecified? val)
-                (say "→ ~s~%" val)))
+                (say "→ ~a~%" (gdn-object->string val))))
             return-vals))
 
 (define (read-all-from-string str)
@@ -1092,12 +1105,18 @@ take effect at once."
   (when (option 'fresh-auto-compile?)
     (set! %fresh-auto-compile #t))
   ;; As Guile's --use-srfi does, for the program and the operator.
+  ;; A number can be asked for that no SRFI has, or none that this
+  ;; Guile provides.
   (for-each (lambda (n)
-              (module-use! (resolve-module '(guile-user))
-                           (resolve-interface
-                            (list 'srfi
-                                  (string->symbol
-                                   (format #f "srfi-~a" n))))))
+              (catch #t
+                (lambda ()
+                  (module-use! (resolve-module '(guile-user))
+                               (resolve-interface
+                                (list 'srfi
+                                      (string->symbol
+                                       (format #f "srfi-~a" n))))))
+                (lambda _
+                  (say-error "guidance: there is no SRFI ~a to use~%" n))))
             (option 'srfis)))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
@@ -1625,7 +1644,8 @@ line of its own that it reaches, if it reaches one."
                                (if (or (null? values)
                                        (equal? values (list *unspecified*)))
                                    ""
-                                   (format #f " with ~{~s~^, ~}" values)))))
+                                   (format #f " with ~{~a~^, ~}"
+                                           (map gdn-object->string values))))))
          (if (and caller (step-frame? caller internal?))
              ;; The returning frame is still on the stack.
              (pause caller
@@ -1757,10 +1777,16 @@ this one, like \"foo.scm:12\", or #f if it has no source file."
   "Like Guile's pk, for \"peek\": logs VALUES on Guidance's Peek page,
 with where it was called from, and returns the last of them."
   (gdn-add-peek! *gdn-application-window*
-                 (let ((location (caller-location)))
+                 ;; As ~s shows the list, but one of them may have
+                 ;; a printer that fails.
+                 (let ((location (caller-location))
+                       (text (string-append
+                              "("
+                              (string-join (map gdn-object->string values))
+                              ")")))
                    (if location
-                       (format #f "~a: ~s" location values)
-                       (format #f "~s" values))))
+                       (format #f "~a: ~a" location text)
+                       text)))
   (if (null? values)
       *unspecified*
       (car (last-pair values))))
