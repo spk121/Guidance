@@ -380,27 +380,26 @@ location_bind (G_GNUC_UNUSED GtkListItemFactory *factory,
   button = GTK_BUTTON (gtk_list_item_get_child (list_item));
   label = GTK_LABEL (gtk_button_get_child (button));
   obj = gtk_list_item_get_item (list_item);
-  if (G_IS_OBJECT (label) && G_OBJECT_TYPE (label) == GTK_TYPE_LABEL)
-    {
+  info = GDN_FRAME_INFO (obj);
+  const char *filename = gdn_frame_info_get_filename (info);
+  gboolean    known = filename != NULL && *filename != '\0';
 
-      info = GDN_FRAME_INFO (obj);
-      const char *filename = gdn_frame_info_get_filename (info);
-      if (filename != NULL && *filename != '\0')
-        {
-          char *base = g_path_get_basename (filename);
-          location = g_strdup_printf ("%s:%d", base,
-                                      gdn_frame_info_get_line (info));
-          gtk_label_set_text (label, location);
-          gtk_widget_set_tooltip_text (GTK_WIDGET (label), filename);
-          g_free (location);
-          g_free (base);
-        }
-      else
-        {
-          gtk_label_set_text (label, "N/A");
-          gtk_widget_set_sensitive (GTK_WIDGET (button), FALSE);
-        }
+  if (known)
+    {
+      char *base = g_path_get_basename (filename);
+      location = g_strdup_printf ("%s:%d", base,
+                                  gdn_frame_info_get_line (info));
+      gtk_label_set_text (label, location);
+      g_free (location);
+      g_free (base);
     }
+  else
+    gtk_label_set_text (label, "N/A");
+  /* Both ways, every time: GTK uses a row again for another frame, and
+   * a button once disabled for a frame without a file stayed so, with
+   * the last frame's tooltip. */
+  gtk_widget_set_tooltip_text (GTK_WIDGET (label), known ? filename : NULL);
+  gtk_widget_set_sensitive (GTK_WIDGET (button), known);
 }
 
 static void
