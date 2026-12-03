@@ -34,50 +34,6 @@ struct _GdnFrameInfo
 
 G_DEFINE_TYPE (GdnFrameInfo, gdn_frame_info, G_TYPE_OBJECT)
 
-enum
-{
-  PROP_0,
-  PROP_NAME,
-  PROP_FILENAME,
-  PROP_LINE,
-  PROP_COLUMN,
-  PROP_N_ARGS,
-  N_PROPS
-};
-static GParamSpec *properties[N_PROPS] = {
-  NULL,
-};
-
-static void
-gdn_frame_info_get_property (GObject *    object,
-                             unsigned int property_id,
-                             GValue *     value,
-                             GParamSpec * pspec)
-{
-  GdnFrameInfo *self = GDN_FRAME_INFO (object);
-
-  switch (property_id)
-    {
-    case PROP_NAME:
-      g_value_set_string (value, self->name);
-      break;
-    case PROP_FILENAME:
-      g_value_set_string (value, self->filename);
-      break;
-    case PROP_LINE:
-      g_value_set_int (value, self->line);
-      break;
-    case PROP_COLUMN:
-      g_value_set_int (value, self->column);
-      break;
-    case PROP_N_ARGS:
-      g_value_set_int (value, self->n_args);
-      break;
-    default:
-      G_OBJECT_WARN_INVALID_PROPERTY_ID (object, property_id, pspec);
-    }
-}
-
 static void
 gdn_frame_info_finalize (GObject *object)
 {
@@ -105,18 +61,6 @@ gdn_frame_info_class_init (GdnFrameInfoClass *klass)
   GObjectClass *gobj_class = G_OBJECT_CLASS (klass);
 
   gobj_class->finalize = gdn_frame_info_finalize;
-  gobj_class->get_property = gdn_frame_info_get_property;
-
-  properties[PROP_NAME] = g_param_spec_string ("name", "name", "name of frame",
-                                               NULL, G_PARAM_READABLE);
-  properties[PROP_FILENAME] = g_param_spec_string (
-      "filename", "filename", "filename", NULL, G_PARAM_READABLE);
-  properties[PROP_LINE] = g_param_spec_int ("line", "line", "line", 0, G_MAXINT,
-                                            0, G_PARAM_READABLE);
-  properties[PROP_COLUMN] = g_param_spec_int ("column", "column", "column", 0,
-                                              G_MAXINT, 0, G_PARAM_READABLE);
-  properties[PROP_N_ARGS] = g_param_spec_int ("n-args", "n-args", "n-args", 0,
-                                              G_MAXINT, 0, G_PARAM_READABLE);
 }
 
 static void

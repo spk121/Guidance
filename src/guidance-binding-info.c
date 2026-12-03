@@ -31,21 +31,6 @@ struct _GdnBindingInfo
 
 G_DEFINE_TYPE (GdnBindingInfo, gdn_binding_info, G_TYPE_OBJECT)
 
-enum
-{
-  PROP_0,
-  PROP_NAME,
-  PROP_ARGUMENT,
-  PROP_REPRESENTATION,
-  PROP_VALUE,
-  PROP_EXTRA,
-  N_PROPS
-};
-
-static GParamSpec *properties[N_PROPS] = {
-  NULL,
-};
-
 ////////////////////////////////////////////////////////////////
 // DECLARATIONS
 ////////////////////////////////////////////////////////////////
@@ -55,33 +40,6 @@ static GdnBindingInfo *info_new_from_scm (SCM info);
 ////////////////////////////////////////////////////////////////
 // INITIALIZATION
 ////////////////////////////////////////////////////////////////
-
-static void
-gdn_binding_info_get_property (GObject *object, unsigned int property_id, GValue *value, GParamSpec *pspec)
-{
-  GdnBindingInfo *self = GDN_BINDING_INFO (object);
-
-  switch (property_id)
-    {
-    case PROP_NAME:
-      g_value_set_string (value, self->name);
-      break;
-    case PROP_ARGUMENT:
-      g_value_set_boolean (value, self->argument);
-      break;
-    case PROP_REPRESENTATION:
-      g_value_set_string (value, self->representation);
-      break;
-    case PROP_VALUE:
-      g_value_set_string (value, self->value);
-      break;
-    case PROP_EXTRA:
-      g_value_set_string (value, self->extra);
-      break;
-    default:
-      G_OBJECT_WARN_INVALID_PROPERTY_ID (object, property_id, pspec);
-    }
-}
 
 static void
 gdn_binding_info_finalize (GObject *object)
@@ -108,18 +66,6 @@ gdn_binding_info_class_init (GdnBindingInfoClass *klass)
   GObjectClass *gobj_class = G_OBJECT_CLASS (klass);
 
   gobj_class->finalize = gdn_binding_info_finalize;
-  gobj_class->get_property = gdn_binding_info_get_property;
-
-  properties[PROP_NAME] = g_param_spec_string ("name", "name", "binding name",
-                                               NULL, G_PARAM_READABLE);
-  properties[PROP_ARGUMENT] = g_param_spec_boolean ("argument", "argument", "argument flag",
-                                                    FALSE, G_PARAM_READABLE);
-  properties[PROP_REPRESENTATION] = g_param_spec_string ("representation", "representation", "binding representation",
-                                                         NULL, G_PARAM_READABLE);
-  properties[PROP_VALUE] = g_param_spec_string ("value", "value", "binding value",
-                                                NULL, G_PARAM_READABLE);
-  properties[PROP_EXTRA] = g_param_spec_string ("value", "value", "extra info",
-                                                NULL, G_PARAM_READABLE);
 }
 
 static void

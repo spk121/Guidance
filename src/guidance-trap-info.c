@@ -31,65 +31,7 @@ struct _GdnTrapInfo
 
 G_DEFINE_TYPE (GdnTrapInfo, gdn_trap_info, G_TYPE_OBJECT)
 
-enum
-{
-  PROP_0,
-  PROP_INDEX,
-  PROP_NAME,
-  PROP_ENABLED,
-  PROP_CURRENT,
-  N_PROPS
-};
-
-static GParamSpec *properties[N_PROPS] = {
-  NULL,
-};
-
 static SCM trap_name_func, trap_enabled_func;
-
-static void
-gdn_trap_info_get_property (GObject *object, unsigned int property_id, GValue *value, GParamSpec *pspec)
-{
-  GdnTrapInfo *self = GDN_TRAP_INFO (object);
-
-  switch (property_id)
-    {
-    case PROP_INDEX:
-      g_value_set_int (value, self->index);
-      break;
-    case PROP_NAME:
-      g_value_set_string (value, self->name);
-      break;
-    case PROP_ENABLED:
-      g_value_set_boolean (value, self->enabled);
-      break;
-    case PROP_CURRENT:
-      g_value_set_boolean (value, self->current);
-      break;
-    default:
-      G_OBJECT_WARN_INVALID_PROPERTY_ID (object, property_id, pspec);
-    }
-}
-
-static void
-gdn_trap_info_set_property (GObject *object, unsigned int property_id, const GValue *value, GParamSpec *pspec)
-{
-  GdnTrapInfo *self = GDN_TRAP_INFO (object);
-
-  switch (property_id)
-    {
-      // case PROP_NAME:
-      // case PROP_INDEX:
-    case PROP_ENABLED:
-      self->enabled = g_value_get_boolean (value);
-      break;
-    case PROP_CURRENT:
-      self->current = g_value_get_boolean (value);
-      break;
-    default:
-      G_OBJECT_WARN_INVALID_PROPERTY_ID (object, property_id, pspec);
-    }
-}
 
 static void
 gdn_trap_info_finalize (GObject *object)
@@ -111,18 +53,6 @@ gdn_trap_info_class_init (GdnTrapInfoClass *klass)
   GObjectClass *gobj_class = G_OBJECT_CLASS (klass);
 
   gobj_class->finalize = gdn_trap_info_finalize;
-  gobj_class->get_property = gdn_trap_info_get_property;
-  gobj_class->set_property = gdn_trap_info_set_property;
-
-  properties[PROP_INDEX] =
-      g_param_spec_int ("index", "index", "trap index", 0, G_MAXINT, 0, G_PARAM_READABLE);
-  properties[PROP_NAME] =
-      g_param_spec_string ("name", "name", "trap name", NULL, G_PARAM_READABLE);
-  properties[PROP_ENABLED] =
-      g_param_spec_boolean ("enabled", "enable", "enabled flag", TRUE, G_PARAM_READWRITE);
-  properties[PROP_CURRENT] =
-      g_param_spec_boolean ("current", "current", "current flag", FALSE, G_PARAM_READWRITE);
-
 }
 
 static void
