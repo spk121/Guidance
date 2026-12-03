@@ -2115,7 +2115,7 @@ looking and working as before:
       a property of the row.  The Active switch shows the row's
       `enabled` by a binding, and reports a change by a signal, whose
       handler is the one procedure left for a cell.
-      `guidance-trap-view.c` fell from 451 lines to 214.
+      `guidance-trap-view.c` fell from 451 lines to 202.
 - [ ] Environment.
 - [ ] Modules.
 - [ ] Backtrace.
@@ -2154,13 +2154,19 @@ What the second, Traps, added:
   target to the row.  The target is a `GVariant`, so the row object
   has a property that is the index as one.  Nothing is connected,
   and nothing holds a reference to anything.
-- A signal handler in a cell needs a scope.  A cell written inside
-  the page's file, as text for a `GtkBuilderListItemFactory`, is
-  built by a builder of its own, which does not know the page's
-  callbacks.  So a cell with a handler is a file of its own
-  (`trap-active-cell.ui`), and the page makes its factory in `init`
-  with a `GtkBuilderCScope` to which the handler has been added.
-  Cells without handlers stay in the page's file.
+- A cell written inside the page's file can use the page's
+  callbacks.  Its markup names the handler in a `<signal>`, and the
+  class names the procedure with
+  `gtk_widget_class_bind_template_callback`, exactly as for a widget
+  of the page itself.  The page was first written on the belief that
+  it could not: the cell was a file of its own, and the page made
+  its factory with a `GtkBuilderCScope`.  That was reasoned, not
+  tried.  Tried, the plain way works, and the file and the scope are
+  gone.  Seen: moving the switch turns the trap off and on, as
+  `trap-enabled?` says.
+- Two beliefs about what markup cannot do were written down here as
+  learned before they were tried, and both were wrong.  Try the
+  plain way first, and write down what was seen.
 - A label can be bound to a number: GTK turns the value into text.
   The page was first written with a second property, the index as
   text, on the belief that it could not, which was not tried until

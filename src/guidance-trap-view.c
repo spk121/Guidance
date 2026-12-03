@@ -32,7 +32,6 @@ struct _GdnTrapView
 {
   GtkBox parent_instance;
 
-  GtkColumnViewColumn *active_column;
   GListStore *         store; /* of GdnTrapInfo; made in trap-view.ui */
 };
 
@@ -64,7 +63,7 @@ trap_delete_action (GtkWidget *                widget,
 }
 
 /* A row's Active switch has changed: named as the handler of its
- * "notify::active" in trap-active-cell.ui.
+ * "notify::active" in trap-view.ui.
  *
  * It changes when the operator moves it, which asks for the trap to be
  * enabled or disabled; and when its row is bound to a trap, which sets
@@ -120,8 +119,9 @@ gdn_trap_view_class_init (GdnTrapViewClass *klass)
   g_type_ensure (GDN_TRAP_INFO_TYPE);
   gtk_widget_class_set_template_from_resource (
       widget_class, "/com/lonelycactus/Guidance/gtk/trap-view.ui");
-  gtk_widget_class_bind_template_child (widget_class, GdnTrapView,
-                                        active_column);
+  /* Named in the markup of the Active column's cell. */
+  gtk_widget_class_bind_template_callback (widget_class,
+                                           trap_active_changed);
   xgtk_widget_class_name_template_object (widget_class, "store");
 
   gtk_widget_class_install_action (widget_class, "trap.delete", "i",
@@ -143,18 +143,6 @@ gdn_trap_view_init (GdnTrapView *self)
   gtk_widget_init_template (GTK_WIDGET (self));
   self->store = xgtk_widget_ref_template_object (
       GTK_WIDGET (self), GDN_TYPE_TRAP_VIEW, "store");
-
-  /* The Active column's cell has a signal handler, whose name its
-   * factory must be able to look up; see trap-active-cell.ui. */
-  GtkBuilderScope *scope = gtk_builder_cscope_new ();
-  gtk_builder_cscope_add_callback_symbol (GTK_BUILDER_CSCOPE (scope),
-                                          "trap_active_changed",
-                                          G_CALLBACK (trap_active_changed));
-  GtkListItemFactory *factory = gtk_builder_list_item_factory_new_from_resource (
-      scope, "/com/lonelycactus/Guidance/gtk/trap-active-cell.ui");
-  gtk_column_view_column_set_factory (self->active_column, factory);
-  g_object_unref (factory);
-  g_object_unref (scope);
 }
 
 ////////////////////////////////////////////////////////////////

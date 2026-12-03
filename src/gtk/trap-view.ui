@@ -10,8 +10,10 @@
   its own: it names an action of the page, "trap.delete", and its
   target, the trap's index, is bound to a property of the row.  The
   Active switch shows the row's "enabled", but a switch that the
-  operator moves has to say so, and that is a signal: its handler,
-  trap_active_changed, is in guidance-trap-view.c.
+  operator moves has to say so, and that is a signal.  Its handler,
+  trap_active_changed, is in guidance-trap-view.c, which names it to
+  the class as a template callback; a cell written here can use the
+  page's callbacks, as the page's own widgets can.
 -->
 <interface>
   <requires lib="gtk" version="4.22"/>
@@ -87,8 +89,31 @@
               </object>
             </child>
             <child>
-              <object class="GtkColumnViewColumn" id="active_column">
+              <object class="GtkColumnViewColumn">
                 <property name="title">Active</property>
+                <property name="factory">
+                  <object class="GtkBuilderListItemFactory">
+                    <property name="bytes"><![CDATA[
+<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <template class="GtkColumnViewCell">
+    <property name="child">
+      <object class="GtkSwitch">
+        <property name="halign">start</property>
+        <property name="valign">center</property>
+        <binding name="active">
+          <lookup name="enabled" type="GdnTrapInfo">
+            <lookup name="item">GtkColumnViewCell</lookup>
+          </lookup>
+        </binding>
+        <signal name="notify::active" handler="trap_active_changed"/>
+      </object>
+    </property>
+  </template>
+</interface>
+                    ]]></property>
+                  </object>
+                </property>
               </object>
             </child>
             <child>
