@@ -68,33 +68,16 @@ struct _GdnApplicationWindow
 
   /* Peek tab */
   GtkTextView *peek_view;
-  GtkButton *  peek_clear_button;
 
-  /* Terminal tab */
-  GtkBox *terminal_box;
-  GdnTerminalView *terminal_view;
-
-  /* Threads tab */
-  GdnThreadView *thread_view;
-
-  /* Traps tab */
-  GdnTrapView *trap_view;
-
-  /* Module tab */
-  GtkScrolledWindow *module_window;
-  GdnModuleView *    module_view;
-
-  /* Environment tab */
-  GtkScrolledWindow * environment_window;
+  /* The pages that are widgets of their own, named in
+   * guidance-window.ui. */
+  GdnTerminalView *   terminal_view;
+  GdnBacktraceView *  backtrace_view;
+  GdnSourceView *     source_view;
+  GdnTrapView *       trap_view;
+  GdnThreadView *     thread_view;
+  GdnModuleView *     module_view;
   GdnEnvironmentView *environment_view;
-
-  /* Backtrace tab */
-  GtkBox *backtrace_box;
-  GdnBacktraceView *backtrace_view;
-
-  /* Source tab */
-  GtkBox *source_box;
-  GdnSourceView *source_view;
 
   GtkImage *sweep_image;
   GtkImage *gc_image;
@@ -260,11 +243,14 @@ gdn_application_window_class_init (GdnApplicationWindowClass *klass)
   G_OBJECT_CLASS (klass)->finalize = gdn_application_window_finalize;
 
   /* The pages that guidance-window.ui names as widgets of their own
-   * types, which must be known before it is read.  The others are
-   * still made in gdn_application_window_init and put in place by
-   * hand; each moves here as it is reworked. */
-  g_type_ensure (GDN_TYPE_THREAD_VIEW);
+   * types, which must be known before it is read. */
+  g_type_ensure (GDN_TYPE_TERMINAL_VIEW);
+  g_type_ensure (GDN_TYPE_BACKTRACE_VIEW);
+  g_type_ensure (GDN_TYPE_SOURCE_VIEW);
   g_type_ensure (GDN_TYPE_TRAP_VIEW);
+  g_type_ensure (GDN_TYPE_THREAD_VIEW);
+  g_type_ensure (GDN_TYPE_MODULE_VIEW);
+  g_type_ensure (GDN_TYPE_ENVIRONMENT_VIEW);
 
   gtk_widget_class_set_template_from_resource (
       widget_class, "/com/lonelycactus/Guidance/gtk/guidance-window.ui");
@@ -284,17 +270,33 @@ gdn_application_window_class_init (GdnApplicationWindowClass *klass)
 
   BIND (main_stack);
   BIND (peek_view);
-  BIND (peek_clear_button);
-  BIND (terminal_box);
-  BIND (thread_view);
+  BIND (terminal_view);
+  BIND (backtrace_view);
+  BIND (source_view);
   BIND (trap_view);
-  BIND (module_window);
-  BIND (environment_window);
-  BIND (backtrace_box);
-  BIND (source_box);
+  BIND (thread_view);
+  BIND (module_view);
+  BIND (environment_view);
   BIND (sweep_image);
   BIND (gc_image);
 #undef BIND
+
+  /* What the pages tell the window: the handlers of their signals,
+   * named in guidance-window.ui.  Each is given the window last. */
+#define CALLBACK(x) gtk_widget_class_bind_template_callback (widget_class, x)
+  CALLBACK (handle_entry);
+  CALLBACK (clear_peek_log);
+  CALLBACK (handle_backtrace_view_location);
+  CALLBACK (handle_backtrace_view_select_frame);
+  CALLBACK (handle_backtrace_view_top_frame);
+  CALLBACK (handle_source_view_breakpoint);
+  CALLBACK (handle_source_view_delete_breakpoint);
+  CALLBACK (handle_trap_view_enable);
+  CALLBACK (handle_trap_view_delete);
+  CALLBACK (handle_module_view_location);
+  CALLBACK (handle_module_view_expand);
+  CALLBACK (handle_module_view_trap);
+#undef CALLBACK
 }
 
 static void
@@ -340,56 +342,14 @@ gdn_application_window_init (GdnApplicationWindow *self)
 
   self->lisp = g_object_new (GDN_LISP_TYPE, NULL);
 
-  /* All the pages */
-  self->terminal_view = g_object_new (GDN_TYPE_TERMINAL_VIEW, NULL);
-  gtk_box_append (self->terminal_box, GTK_WIDGET (self->terminal_view));
   gdn_terminal_view_connect_ports (self->terminal_view,
                                    gdn_lisp_get_input_fd (self->lisp),
                                    gdn_lisp_get_input_prompt_fd (self->lisp),
                                    gdn_lisp_get_output_fd (self->lisp));
-  g_signal_connect (self->terminal_view, "entry", G_CALLBACK (handle_entry),
-                    self);
-
-  self->source_view = g_object_new (GDN_TYPE_SOURCE_VIEW, NULL);
-  gtk_box_append (self->source_box, GTK_WIDGET (self->source_view));
-  g_signal_connect (self->source_view, "breakpoint",
-                    G_CALLBACK (handle_source_view_breakpoint), self);
-  g_signal_connect (self->source_view, "delete-breakpoint",
-                    G_CALLBACK (handle_source_view_delete_breakpoint), self);
-
-  g_signal_connect (self->trap_view, "enable-trap",
-                    G_CALLBACK (handle_trap_view_enable), self);
-  g_signal_connect (self->trap_view, "delete-trap",
-                    G_CALLBACK (handle_trap_view_delete), self);
-
-  self->module_view = g_object_new (GDN_TYPE_MODULE_VIEW, NULL);
-  gtk_scrolled_window_set_child (GTK_SCROLLED_WINDOW (self->module_window),
-                                 GTK_WIDGET (self->module_view));
-  g_signal_connect_data (self->module_view, "location",
-                         G_CALLBACK (handle_module_view_location), self, NULL,
-                         0);
-  g_signal_connect (self->module_view, "expand",
-                    G_CALLBACK (handle_module_view_expand), self);
-
-  self->environment_view = g_object_new (GDN_TYPE_ENVIRONMENT_VIEW, NULL);
-  gtk_scrolled_window_set_child (GTK_SCROLLED_WINDOW (self->environment_window),
-                                 GTK_WIDGET (self->environment_view));
-
-  self->backtrace_view = g_object_new (GDN_TYPE_BACKTRACE_VIEW, NULL);
-  gtk_box_append (self->backtrace_box, GTK_WIDGET (self->backtrace_view));
-  g_signal_connect_data (self->backtrace_view, "location",
-                         G_CALLBACK (handle_backtrace_view_location), self,
-                         NULL, 0);
-  g_signal_connect (self->backtrace_view, "select-frame",
-                    G_CALLBACK (handle_backtrace_view_select_frame), self);
-  g_signal_connect (self->backtrace_view, "top-frame",
-                    G_CALLBACK (handle_backtrace_view_top_frame), self);
 
   g_signal_connect (self->lisp, "after-gc", G_CALLBACK (handle_after_gc), self);
   g_signal_connect (self->lisp, "after-sweep", G_CALLBACK (handle_after_sweep),
                     self);
-  g_signal_connect (self->module_view, "trap",
-                    G_CALLBACK (handle_module_view_trap), self);
 
   /* Simple actions */
   add_simple_action (self, "step-into", G_CALLBACK (handle_step_into));
@@ -404,8 +364,6 @@ gdn_application_window_init (GdnApplicationWindow *self)
                      G_CALLBACK (handle_process_continue));
   add_simple_action (self, "process-stop", G_CALLBACK (handle_process_stop));
   add_simple_action (self, "process-pause", G_CALLBACK (handle_process_pause));
-  g_signal_connect_swapped (self->peek_clear_button, "clicked",
-                            G_CALLBACK (clear_peek_log), self);
   add_simple_action (self, "set-breakpoint",
                      G_CALLBACK (handle_set_breakpoint));
   add_simple_action (self, "open-program", G_CALLBACK (handle_open_program));

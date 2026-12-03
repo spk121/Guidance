@@ -1,4 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The window: a list of pages at the left, and at the right the toolbar,
+  the page chosen, and a line for status.
+
+  Each page that is a widget of Guidance's own is named here by its
+  type, and has its own file beside this one.  What a page tells the
+  window, it tells by a signal, whose handler is named here and is in
+  guidance-application-window.c.
+-->
 <interface>
   <requires lib="gtk" version="4.22"/>
   <menu id="primary_menu">
@@ -31,17 +40,6 @@
     <child type="titlebar">
       <object class="GtkHeaderBar" id="header_bar">
         <property name="visible">True</property>
-        <!--property name="title-widget">
-          <object class="GtkLabel">
-            <property name="label" translatable="yes">YJ Debug</property>
-            <property name="single-line-mode">True</property>
-            <property name="ellipsize">end</property>
-            <property name="width-chars">5</property>
-            <style>
-              <class name="title"/>
-            </style>
-          </object>
-          </property-->
         <child type="title">
           <object class="GtkLabel">
             <property name="label" translatable="yes">Guidance</property>
@@ -60,7 +58,7 @@
         <style>
           <class name="fat_border" />
         </style>
-      <child>
+        <child>
       <object class="GtkBox" id="left-right">
         <child>
           <object class="GtkBox" id="left">
@@ -209,7 +207,8 @@
                             <property name="name">terminal</property>
                             <property name="title">Terminal</property>
                             <property name="child">
-                              <object class="GtkBox" id="terminal_box">
+                              <object class="GdnTerminalView" id="terminal_view">
+                                <signal name="entry" handler="handle_entry"/>
                               </object>
                             </property>
                           </object>
@@ -236,8 +235,9 @@
                                       </object>
                                     </child>
                                     <child>
-                                      <object class="GtkButton" id="peek_clear_button">
+                                      <object class="GtkButton">
                                         <property name="label">Clear</property>
+                                        <signal name="clicked" handler="clear_peek_log" swapped="yes"/>
                                       </object>
                                     </child>
                                   </object>
@@ -278,21 +278,26 @@
                                   </object>
                                 </child>
                                 <child>
-                                  <object class="GtkBox" id="backtrace_box">
+                                  <object class="GdnBacktraceView" id="backtrace_view">
                                     <property name="hexpand">True</property>
                                     <property name="vexpand">True</property>
+                                    <signal name="location" handler="handle_backtrace_view_location"/>
+                                    <signal name="select-frame" handler="handle_backtrace_view_select_frame"/>
+                                    <signal name="top-frame" handler="handle_backtrace_view_top_frame"/>
                                   </object>
                                 </child>
                               </object>
                             </property>
                           </object>
-                        </child>                        
+                        </child>
                         <child>
                           <object class="GtkStackPage">
                             <property name="name">source</property>
                             <property name="title">Source</property>
                             <property name="child">
-                              <object class="GtkBox" id="source_box">
+                              <object class="GdnSourceView" id="source_view">
+                                <signal name="breakpoint" handler="handle_source_view_breakpoint"/>
+                                <signal name="delete-breakpoint" handler="handle_source_view_delete_breakpoint"/>
                               </object>
                             </property>
                           </object>
@@ -302,11 +307,13 @@
                             <property name="name">traps</property>
                             <property name="title">Traps</property>
                             <property name="child">
-                              <object class="GdnTrapView" id="trap_view"/>
+                              <object class="GdnTrapView" id="trap_view">
+                                <signal name="enable-trap" handler="handle_trap_view_enable"/>
+                                <signal name="delete-trap" handler="handle_trap_view_delete"/>
+                              </object>
                             </property>
                           </object>
                         </child>
-
                         <child>
                           <object class="GtkStackPage">
                             <property name="name">threads</property>
@@ -321,13 +328,10 @@
                             <property name="name">modules</property>
                             <property name="title">Modules</property>
                             <property name="child">
-                              <object class="GtkScrolledWindow" id="module_window">
-                                <property name="hexpand">True</property>
-                                <property name="vexpand">True</property>
-                                <child>
-                                  <object class="GtkColumnView">
-                                  </object>
-                                </child>
+                              <object class="GdnModuleView" id="module_view">
+                                <signal name="location" handler="handle_module_view_location"/>
+                                <signal name="expand" handler="handle_module_view_expand"/>
+                                <signal name="trap" handler="handle_module_view_trap"/>
                               </object>
                             </property>
                           </object>
@@ -337,14 +341,10 @@
                             <property name="name">environment</property>
                             <property name="title">Environment</property>
                             <property name="child">
-                              <object class="GtkScrolledWindow" id="environment_window">
-                                <property name="hexpand">True</property>
-                                <property name="vexpand">True</property>
-                             </object>
+                              <object class="GdnEnvironmentView" id="environment_view"/>
                             </property>
                           </object>
                         </child>
-
                       </object>
                     </child>
                   </object>
@@ -381,8 +381,8 @@
           </object>
         </child>
       </object>
+        </child>
+      </object>
     </child>
-  </object>
-</child>
   </template>
 </interface>
