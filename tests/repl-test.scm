@@ -1959,11 +1959,11 @@ seconds the step took, or #f if it was stopped."
                           '(eval "(throw 'oops (make-bad))")
                           '(eval "'alive")
                           '(quit 0))))
-  ;; The first in Guile's words, from display-error.
-  (check "the errors are reported"
-         (output-order? "bad thing: Error while printing exception."
-                        "Uncaught exception oops, whose arguments \
-cannot be printed"))
+  (check "the errors are reported, with what can be printed"
+         (output-order?
+          (string-append "Uncaught exception misc-error: (#f \"bad thing: ~S\" "
+                         %unprintable " #f)")
+          (string-append "Uncaught exception oops: (" %unprintable ")")))
   (check "the REPL goes on" (output-contains? "→ alive")))
 
 (define-test "misuse: --use-srfi with a number that no SRFI has"
@@ -2140,6 +2140,24 @@ sends INPUT."
            (and (not (assq-ref options 'entry))
                 (pair? (assq-ref options 'errors))
                 (equal? (assq-ref options 'script) "x.scm")))))
+
+(define-test "misuse: an exception whose arguments do not suit its message"
+  (run-repl (list '(eval "(throw 'misc \"who\" \"bad ~a ~a\" '(1) #f)")
+                  '(eval "(scm-error 'misc #f \"fine ~a ~s\" '(1 \"x\") #f)")
+                  '(eval "(throw 'odd 1 2 3 4)")
+                  '(eval "(throw 'bare)")
+                  '(eval "'alive")
+                  '(quit 0)))
+  (check "is reported as it is"
+         (output-contains?
+          "Uncaught exception misc: (\"who\" \"bad ~a ~a\" (1) #f)"))
+  (check "with nothing about format" (not (output-contains? "FORMAT")))
+  (check "one that suits is reported as before"
+         (output-contains? "fine 1 \"x\""))
+  (check "and so are others"
+         (output-order? "Uncaught exception odd: (1 2 3 4)"
+                        "Uncaught exception bare: ()"))
+  (check "the REPL goes on" (output-contains? "→ alive")))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 

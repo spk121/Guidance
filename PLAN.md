@@ -2441,10 +2441,15 @@ What goes wrong and is survived:
       where the program should be is reported, "the name of the program
       is empty", and there is then no program; `-e ""` is reported as a
       function that cannot be read.
-- [ ] **An exception with arguments like an error's but wrong.**
+- [x] **An exception with arguments like an error's but wrong.**
       `(throw 'misc "who" "bad ~a ~a" '(1) #f)` prints "FORMAT:
       INTERNAL ERROR IN FORMAT-ERROR!" and "Error while printing
       exception."
+
+      Fixed: where `display-error` cannot print an exception, the
+      exception is shown as it is, each argument written on its own:
+      `Uncaught exception misc: ("who" "bad ~a ~a" (1) #f)`. An argument
+      that cannot be printed is shown as that, and the rest are kept.
 - [ ] **Two rows of the Environment page are in the wrong unit.**
       "CPU CU Time" and "CPU CS Time" are not divided by
       `internal-time-units-per-second`, as the rows beside them are.

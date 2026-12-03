@@ -310,6 +310,9 @@ printed~%" (gdn-object->string key))))
    port))
 
 (define (describe-exception port key args)
+  (define (plainly)
+    (format port "Uncaught exception ~a: (~a)~%" key
+            (string-join (map gdn-object->string args))))
   (cond
    ;; (who message form subform)
    ((and (eq? key 'syntax-error) (= (length args) 4))
@@ -319,9 +322,21 @@ printed~%" (gdn-object->string key))))
          (or (not (car args)) (symbol? (car args)) (string? (car args)))
          (string? (cadr args))
          (or (not (caddr args)) (list? (caddr args))))
-    (apply display-error #f port args))
+    ;; The arguments may still not suit the message: too few of them,
+    ;; or one that cannot be printed.  display-error then says a good
+    ;; deal about `format' and ends with these words; the exception as
+    ;; it is says more.
+    (let* ((void (%make-void-port "w"))
+           (text (parameterize ((current-output-port void)
+                                (current-error-port void))
+                   (call-with-output-string
+                     (lambda (port)
+                       (apply display-error #f port args))))))
+      (if (string-contains text "Error while printing exception.")
+          (plainly)
+          (display text port))))
    (else
-    (format port "Uncaught exception ~a: ~s~%" key args))))
+    (plainly))))
 
 (define (show-prompt prompt)
   "Shows PROMPT in the GUI.  Each ends with a newline, so that the GUI
