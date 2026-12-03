@@ -160,10 +160,6 @@ static void set_actions_for_mode (GdnApplicationWindow *self,
                                   GdnInputMode          mode);
 static void     clear_peek_log (GdnApplicationWindow *self);
 
-static void add_simple_action (GdnApplicationWindow *self,
-                               const char *          name,
-                               GCallback             callback);
-
 static void handle_backtrace_view_location (GdnBacktraceView *view,
                                             const char *      filename,
                                             int               line,
@@ -194,12 +190,29 @@ static void handle_step_out (GSimpleAction *simple,
 static void handle_process_run (GSimpleAction *simple,
                                 GVariant *     parameter,
                                 gpointer       user_data);
-static void handle_process_continue (GSimpleAction *simple,
-                                     GVariant *     parameter,
-                                     gpointer       user_data);
 static void handle_process_stop (GSimpleAction *simple,
                                  GVariant *     parameter,
                                  gpointer       user_data);
+
+/* The window's actions, which the toolbar's buttons, the menu and the
+ * keys all name as "win." and the name here.  Which of them can be
+ * used depends on the REPL's mode: see set_actions_for_mode.  The
+ * application has its own, and gives the keys, in
+ * guidance-application.c. */
+static const GActionEntry window_actions[] = {
+  { .name = "process-run", .activate = handle_process_run },
+  { .name = "process-pause", .activate = handle_process_pause },
+  { .name = "process-stop", .activate = handle_process_stop },
+  { .name = "step-over", .activate = handle_step_over },
+  { .name = "step-over-instruction", .activate = handle_step_over_instruction },
+  { .name = "step-into", .activate = handle_step_into },
+  { .name = "step-into-instruction", .activate = handle_step_into_instruction },
+  { .name = "step-out", .activate = handle_step_out },
+  { .name = "set-breakpoint", .activate = handle_set_breakpoint },
+  { .name = "open-program", .activate = handle_open_program },
+  { .name = "show-shortcuts", .activate = handle_show_shortcuts },
+  { .name = "about", .activate = handle_about },
+};
 
 ////////////////////////////////////////////////////////////////
 // INITIALIZATION
@@ -338,26 +351,8 @@ gdn_application_window_init (GdnApplicationWindow *self)
   g_signal_connect (self->lisp, "after-sweep", G_CALLBACK (handle_after_sweep),
                     self);
 
-  /* Simple actions */
-  add_simple_action (self, "step-into", G_CALLBACK (handle_step_into));
-  add_simple_action (self, "step-into-instruction",
-                     G_CALLBACK (handle_step_into_instruction));
-  add_simple_action (self, "step-over", G_CALLBACK (handle_step_over));
-  add_simple_action (self, "step-over-instruction",
-                     G_CALLBACK (handle_step_over_instruction));
-  add_simple_action (self, "step-out", G_CALLBACK (handle_step_out));
-  add_simple_action (self, "process-run", G_CALLBACK (handle_process_run));
-  add_simple_action (self, "process-continue",
-                     G_CALLBACK (handle_process_continue));
-  add_simple_action (self, "process-stop", G_CALLBACK (handle_process_stop));
-  add_simple_action (self, "process-pause", G_CALLBACK (handle_process_pause));
-  add_simple_action (self, "set-breakpoint",
-                     G_CALLBACK (handle_set_breakpoint));
-  add_simple_action (self, "open-program", G_CALLBACK (handle_open_program));
-  add_simple_action (self, "show-shortcuts",
-                     G_CALLBACK (handle_show_shortcuts));
-  add_simple_action (self, "about", G_CALLBACK (handle_about));
-
+  g_action_map_add_action_entries (G_ACTION_MAP (self), window_actions,
+                                   G_N_ELEMENTS (window_actions), self);
   set_actions_for_mode (self, GDN_INPUT_MODE_REPL);
 
   scm_c_define_module ("gdn widgets", gdn_widgets_guile_init, self);
@@ -623,16 +618,6 @@ handle_process_run (G_GNUC_UNUSED GSimpleAction *simple,
 }
 
 static void
-handle_process_continue (G_GNUC_UNUSED GSimpleAction *simple,
-                         G_GNUC_UNUSED GVariant *parameter,
-                         gpointer                user_data)
-{
-  GdnApplicationWindow *self = user_data;
-  if (input_mode (self) == GDN_INPUT_MODE_TRAP)
-    gdn_lisp_set_user_response (self->lisp, GDN_LISP_COMMAND_CONTINUE, NULL);
-}
-
-static void
 handle_process_stop (G_GNUC_UNUSED GSimpleAction *simple,
                      G_GNUC_UNUSED GVariant *parameter,
                      gpointer                user_data)
@@ -773,20 +758,6 @@ handle_about (G_GNUC_UNUSED GSimpleAction *simple,
 // HELPER FUNCTIONS
 ////////////////////////////////////////////////////////////////
 
-static void
-add_simple_action (GdnApplicationWindow *self,
-                   const char *          name,
-                   GCallback             callback)
-{
-  GSimpleAction *action;
-  action = g_simple_action_new (name, NULL);
-  if (callback != NULL)
-    g_signal_connect (action, "activate", callback, self);
-  g_action_map_add_action (G_ACTION_MAP (self), G_ACTION (action));
-  /* The map holds it now. */
-  g_object_unref (action);
-}
-
 void
 gdn_application_window_focus_entry (GdnApplicationWindow *self)
 {
@@ -898,7 +869,6 @@ set_actions_for_mode (GdnApplicationWindow *self, GdnInputMode mode)
   /* The program can be changed when none is running or paused. */
   set_action_enabled (self, "open-program", mode == GDN_INPUT_MODE_REPL);
   set_action_enabled (self, "process-run", can_run (mode));
-  set_action_enabled (self, "process-continue", step);
   set_action_enabled (self, "process-pause", mode == GDN_INPUT_MODE_RUN);
   set_action_enabled (self, "process-stop", mode != GDN_INPUT_MODE_REPL);
   set_action_enabled (self, "step-into", step);
