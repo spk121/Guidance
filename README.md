@@ -7,7 +7,7 @@ It is a version of the Guile REPL with a GUI and some extra features.
 Largely, you call Guidance the way you would call Guile, then press
 Run.
 
-Guidance 0.2.0 is an alpha release.  The debugger works: breakpoints,
+Guidance 0.2.1 is an alpha release.  The debugger works: breakpoints,
 stepping, pausing, error mode, and inspecting the stack and variables
 of a paused program.  Expect rough edges; see the known limitations
 below, [NEWS](NEWS) for what is new, and [PLAN.md](PLAN.md) for its
@@ -84,10 +84,20 @@ does no harm.  Without a command, the image starts a shell with
 
     docker run --rm -it ghcr.io/spk121/guidance
 
-The image is published by `.github/workflows/package.yml` when a tag
-is pushed, under the tag's name, and when the workflow is run by hand
-from the Actions page, as `sha-<commit>` for a branch.  `latest` is
-the last tag, or the last run by hand on the default branch.
+The image is published by `.github/workflows/package.yml` when a
+release tag, such as `v0.2.1`, is pushed, under the tag's name; the
+workflow can also be run by hand from the Actions page for a tag that
+exists: select the same tag under "Use workflow from", so the build
+attestation names the right revision.  `latest` is the last release
+published.  Where an image was built can be checked with
+`gh attestation verify oci://ghcr.io/spk121/guidance:TAG --owner spk121`.
+
+A release also has its source tarball, checked by `meson dist`, with
+a checksum, attached to it on GitHub by
+`.github/workflows/release.yml`.  If `GPG_PRIVATE_KEY` is configured,
+the workflow also signs the tarball; set `GPG_PASSPHRASE` if the key
+is protected.  A signing failure stops the release.  Without a key the
+release is unsigned.
 
 Running
 -------

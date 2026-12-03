@@ -1,6 +1,6 @@
 /* guidance-backtrace-view.h
  *
- * Copyright 2021 Michael Gran
+ * Copyright 2021 Michael L. Gran <spk121@yahoo.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by

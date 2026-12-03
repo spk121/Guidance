@@ -1,6 +1,6 @@
 /* guidance-application-window.c
  *
- * Copyright 2021 Michael Gran
+ * Copyright 2021, 2026 Michael L. Gran <spk121@yahoo.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -712,7 +712,7 @@ handle_about (G_GNUC_UNUSED GSimpleAction *simple,
       "comments", _("A graphical debugger for GNU Guile"),
       "logo-icon-name", "com.lonelycactus.Guidance",
       "website", "https://github.com/spk121/Guidance",
-      "copyright", "Copyright © 2021–2026 Michael L. Gran",
+      "copyright", "Copyright © 2021, 2026 Michael L. Gran",
       "license-type", GTK_LICENSE_GPL_3_0,
       "authors", authors,
       "system-information", versions,
