@@ -1671,3 +1671,228 @@ they expect?  One way to find out:
 Two ideas noted earlier wait on the same test, of whether they would
 help: a dialog to set the optimization options, and a setting in the
 window for the REPL's verbosity.
+
+### Phase 8: A review of the C code
+
+Review date: 2026-12-03, of `master` at 4a9516f, on Ubuntu 24.04 with
+GTK 4.14.5 and Guile 3.0.9.  The eight thousand lines of C in `src/`
+were read through for memory errors, off-by-one errors, ordinary C
+mistakes, and misuse of GTK.  They were also built with GCC's static
+analyzer, and run with the address and undefined-behavior
+sanitizers.  Items marked "seen" were reproduced in the running
+application; the rest are from the code.
+
+Nothing here corrupts memory in ordinary use, so far as was found.
+The three items seen are wrong behavior that an operator will meet.
+The rest are leaks, most of them small, latent faults at shutdown,
+and mistakes that happen to be harmless on this platform.
+
+The newer files (`guidance-thread-view.c`, `guidance-thread-info.c`,
+`guidance-module-info.c`, `guidance-xgtk.c`, and most of
+`guidance-terminal-view.c`) are clean.  Most of what follows is in
+the older ones.
+
+#### Wrong behavior, seen
+
+- [ ] **The Source page shows a file as it was first read.**  Seen:
+      edit the program, run it again, and the page still shows the
+      old text, with the pause marked on what is now the wrong line.
+      `gdn_source_view_show_location` keeps each file's text in a
+      table for good and never reads the file again.  For a debugger
+      this is the common case: edit, run again.
+- [ ] **The Source page cannot find modules under `-L`.**  Seen: with
+      `guidance -L dir main.scm`, a pause in `dir/shapes/area.scm`
+      shows `area.scm:4` on the Backtrace page, but the Source page
+      stays on `main.scm`.  The page reads `%load-path` once, when
+      the window is made, before the REPL has applied `-L`.  A line
+      breakpoint in such a file cannot be matched to it either.
+- [ ] **The history menu drops underscores.**  Seen: `(_pk_ 'a_b 1)`
+      is listed as `(pk 'ab 1)`.  A menu label takes `_` to mark a
+      mnemonic.  `_break_` and `_pk_` are the two names most likely
+      to be in the history.  `rebuild_history_menu` in
+      `guidance-terminal-view.c` should double them.
+
+#### Memory and other resources
+
+- [ ] **`find_file` leaks a name for each directory it tries.**
+      `guidance-source-view.c`: in the loop over the load path, the
+      name built for a directory that does not have the file is not
+      freed.  It runs for every breakpoint at every pause, as well
+      as when a file is shown, for files named relative to the load
+      path.
+- [ ] **Backtrace cells hold references in a circle.**
+      `create_pair` in `guidance-backtrace-view.c` gives each
+      button's handler a reference to the view and to its own list
+      item.  The view owns the buttons, and the list item owns its
+      button, so neither can ever be freed.  Cells that GTK lets go
+      of, when a deep stack is followed by a shallow one, are
+      leaked, widgets and all.  The handler needs no references:
+      both outlive the button.
+- [ ] **The Environment page leaks a reference at every prompt, and
+      shows old values.**  `update_store` in
+      `guidance-environment-view.c` runs at every prompt.  For each
+      category already listed it takes a reference with
+      `g_list_model_get_object` and never drops it.  It changes the
+      values of entries in place, without telling the list model, so
+      a category that has been opened goes on showing what it showed
+      then; entries added later do not appear in it at all.
+- [ ] **A program's error port leaves its descriptor open.**  The
+      port type made in `marked_port_from_unix_input_fd`
+      (`guidance-lisp.c`) has no close procedure.  A new one is
+      opened when a program has closed its error port, so each such
+      run leaks one descriptor.
+- [ ] **Small things allocated once and never released.**  The
+      twelve window actions (`add_simple_action`), the CSS provider,
+      the selection models given to the list and column views, the
+      column factories in the backtrace, trap and environment views,
+      and the terminal's history menu.  Each is a reference that the
+      code holds after handing the object over.  Harmless singly;
+      listed so that they are not mistaken for something worse in a
+      leak report.
+- [ ] **Almost nothing is torn down.**  Only two of the widgets have
+      a `dispose`, and `GdnLisp` has neither that nor `finalize`.
+      The terminal's two descriptor sources, the two-second timers of
+      the GC indicators, and the idle callbacks queued by the REPL
+      thread all hold pointers to widgets, some without a reference.
+      `gdn_source_view_dispose` frees the breakpoint array, and
+      `breakpoint_at_line` and `set_breakpoints` then use it without
+      a check.  If any of these runs after the window is destroyed,
+      it reads freed memory.  `g_application_run` does run pending
+      sources after the window is gone, and the REPL thread is still
+      running then.  Not seen: quitting three times while a program
+      printed without pause was clean under the sanitizers.
+
+#### Plain C mistakes
+
+- [ ] **Memory freed with the wrong function.**  `free` on memory
+      from `g_new0` (`free_pair`, backtrace view) and from
+      `g_strdup_printf` (`index_bind`, trap view); `g_free` on
+      strings from `scm_to_utf8_string`, which come from `malloc`
+      (`guidance-binding-info.c`, `guidance-environment-info.c`);
+      and in `update_store` a string that may be from either.  GLib
+      has used `malloc` since 2.46, so these work, but they are
+      wrong, and `guidance-frame-info.c` shows the right way beside
+      them.
+- [ ] **An object's `finalize` is called as a plain function.**
+      `finalize` in `guidance-environment-info.c` frees its list of
+      children with `g_slist_free_full (..., finalize)`, where it
+      should drop a reference.  A child that the list model of an
+      opened category also holds would be freed under it, and then
+      freed again.  Not reached today, only because a category is
+      never removed.
+- [ ] **`time_string` never gives milliseconds, and neither it nor
+      `memory_string` is used.**  The test is `x < 0.0` where
+      `x < 1.0` was meant, so a time under a second is printed as
+      "0.005 s".  `memory_string` prints a `size_t` with `%ld`.
+      Both are global names in `guidance-environment-info.c` with no
+      callers; `(gdn lib)` does this work now.  Remove them.
+- [ ] **Properties are declared and never installed.**  The binding,
+      frame and trap info classes build `GParamSpec`s and do not
+      call `g_object_class_install_properties`, so the properties do
+      not exist, and their `get_property` code cannot run.  In
+      `guidance-binding-info.c` the fifth is named "value", like the
+      fourth.  Nothing uses them: remove them.
+- [ ] **A Scheme error can leave C by a long jump.**  Several
+      procedures allocate with GLib and then convert Scheme values
+      with calls that can throw: `scm_to_int` in the source and
+      module views, the conversions in `info_new_from_scm`.  What
+      was allocated is then leaked.  `update_store` converts Scheme
+      values in an idle callback on the GTK thread, where a throw
+      would unwind through GLib's main loop.  The data comes from
+      `(gdn lib)`, which keeps to the agreed shapes, so this needs a
+      bug there first.
+- [ ] **A slip in the Scheme side aborts the application.**
+      `scm_update_backtrace_x` checks the shape of the backtrace
+      with `g_assert`, and `gdn_environment_info_new_from_scm`
+      asserts that a category is not empty.  A report in the
+      Terminal would do.
+- [ ] **Entering text can hang the window.**  `write_to_program`
+      (`guidance-terminal-view.c`) writes to the program's standard
+      input with a blocking `write` on the GTK thread.  If the
+      program is not reading and some four thousand bytes are
+      already waiting, the write does not return and the window
+      stops.  A line longer than a terminal line, 4095 bytes, cannot
+      be delivered whole in any case.
+- [ ] **A source file that is not UTF-8 is not shown.**  The Source
+      page gives the file's bytes to the text buffer as they are.
+      GTK refuses text that is not UTF-8 with a critical warning,
+      and a NUL byte cuts the file short.  A program with a
+      `coding:` line for Latin-1 would show an empty page.
+- [ ] **Scheme values are kept where the collector cannot see
+      them.**  `GdnLisp` stores ports and a thread as `SCM` in
+      memory from GLib, which Guile's collector does not scan.  All
+      but three are also held by a module, so they stay alive.  The
+      three `original_*_port` fields are held by nothing else and
+      used by nothing: remove them.
+- [ ] **Not portable beyond glibc.**  `redirect_standard_fds` assigns
+      to `stdout` and `stderr`, which only glibc allows.  `ptsname`
+      is used from two threads; `ptsname_r` is the safe one.
+- [ ] **Small faults in reading the program's output.**  When
+      `read_text` meets end of file its source is removed but its
+      id is kept, so removing it again later warns.  A byte that is
+      not UTF-8, followed at the end of a read by the start of a
+      character, has that character replaced rather than kept for
+      the next read.
+- [ ] **Dead code.**  Five unused fields and the mode enum in
+      `GdnApplication`; `_default`, a global without `static` or a
+      prefix, and `gdn_application_get_default`, which nothing
+      calls; `gdn_terminal_view_disconnect_lisp_ports`, likewise;
+      the `#if 0` half of `guidance-environment-info.c`;
+      `trap_info_new_from_trap_id`, global and without the `gdn_`
+      prefix.
+
+#### The use of GTK
+
+- [ ] **A Location button, once disabled, stays so.**
+      `location_bind` (backtrace view) disables the button of a
+      frame without a source file and nothing enables it again.
+      GTK uses the row again for another frame, which may have a
+      file.  The tooltip is left over in the same way.  Not seen: in
+      the case tried, GTK made new rows.
+- [ ] **Opened modules close whenever the module list changes.**
+      `scm_update_modules_x` replaces every row with a new object,
+      so the procedures listed under a module are thrown away each
+      time a module is loaded.
+- [ ] **The GC indicators can go out early.**  Each collection
+      starts a new two-second timer to hide the image; an earlier
+      timer hides it while a later collection is still within its
+      two seconds.  The timers also hold the window without a
+      reference; see "Almost nothing is torn down".
+- [ ] **Templates are not disposed.**  None of the widgets built
+      from a template calls `gtk_widget_dispose_template`, which GTK
+      asks for since 4.8.  It would also clear the pointers to child
+      widgets that the items above read after the window is gone.
+- [ ] **`GtkShortcutsWindow` is deprecated from GTK 4.18.**  It is
+      fine on the versions Guidance asks for.  Noted for when the
+      minimum moves.
+- [ ] **Rows set in `bind` what belongs in `setup`.**  `frame_bind`
+      and `name_bind` set the label's ellipsizing every time a row
+      is bound, and test the label for NULL after using it.
+
+#### Tools
+
+GCC's analyzer (`-Danalyzer=true`) reports two leaked descriptors in
+`guidance-lisp.c`, both on paths that end in `g_error`, which does
+not return.  Neither is real.
+
+The sanitizer build ran a stepping session and three quits during
+output without a report.  LeakSanitizer could not be used: with
+Guile's threads it did not finish at exit, here.  The leaks above
+are from reading the code.
+
+#### Checked and found sound
+
+The trimming of old text from the Terminal and the Peek log; the
+breaking of long lines; the parsing of escape sequences, including a
+sequence cut short at the end of a read; the keeping of a UTF-8
+character split across two reads; the replacement of NUL bytes; the
+prompt reader's length limits; the queues between the two threads,
+and the freeing of what passes through them; the protection of
+requests from the collector while they wait; the gutter's drawing
+loop and its buffer for line numbers.
+
+#### Seen in passing, not C
+
+An error in a procedure defined at the prompt shows a frame of
+Guidance's own on the Backtrace page: `(call-with-program-ports _)`,
+at `repl.scm:282`.
