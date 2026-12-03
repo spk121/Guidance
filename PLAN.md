@@ -2387,12 +2387,17 @@ nothing answers:
 
 What goes wrong and is survived:
 
-- [ ] **`gdn-async-poll` in another thread.**  Called there, as
+- [x] **`gdn-async-poll` in another thread.**  Called there, as
       `(call-with-new-thread gdn-async-poll)` does, it takes the
       operator's Stop and fails with "Abort to unknown prompt", and
       the program is not stopped; a Pause becomes "The program could
       not be paused here."  It should do nothing outside the REPL
       thread.
+
+      Fixed: it does nothing unless it is in the thread that
+      `gdn-top-repl` runs in.  Seen: called in another thread with a
+      Stop waiting, nothing is said and the Stop is still there; the
+      next poll in the REPL thread stops the program.
 - [ ] **`(gdn-top-repl)` at the prompt** starts a second REPL inside
       the first: the welcome again, the command line applied again.
 - [ ] **A wrong argument to one of Guidance's procedures is not a

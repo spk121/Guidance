@@ -768,24 +768,33 @@ abandons the unfinished expression."
                   next))))
         input)))
 
+;; The thread that gdn-top-repl is running in, or #f if it is not
+;; running.
+(define *repl-thread* #f)
+
 (define (gdn-async-poll)
   "The GUI runs this asynchronously in the REPL thread, while a program
 is running or paused.  It handles queued requests, and stops or pauses
 the program if the operator asked for that.  If the operator's own
 expression is being evaluated, while the program is paused, Stop stops
-that instead."
-  ;; Asyncs are blocked while handling requests, so that further polls
-  ;; wait their turn instead of running inside this one.
-  (call-with-blocked-asyncs process-requests!)
-  (case (gdn-take-interrupt-request! *gdn-lisp*)
-    ((stop)
-     (cond
-      ((*in-eval*) (abort-to-prompt %eval-tag))
-      ((*in-run*) (abort-to-prompt %stop-tag))))
-    ((pause)
-     (when (and (*in-run*) (not (*paused*)))
-       (pause-here)))
-    (else #t)))
+that instead.
+
+In any other thread it does nothing.  It is exported, so a program can
+call it anywhere; and a Stop taken in another thread would be lost,
+since the program is not there to be stopped."
+  (when (eq? (current-thread) *repl-thread*)
+    ;; Asyncs are blocked while handling requests, so that further
+    ;; polls wait their turn instead of running inside this one.
+    (call-with-blocked-asyncs process-requests!)
+    (case (gdn-take-interrupt-request! *gdn-lisp*)
+      ((stop)
+       (cond
+        ((*in-eval*) (abort-to-prompt %eval-tag))
+        ((*in-run*) (abort-to-prompt %stop-tag))))
+      ((pause)
+       (when (and (*in-run*) (not (*paused*)))
+         (pause-here)))
+      (else #t))))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; STANDARD INPUT
@@ -2017,7 +2026,13 @@ out to be a note: until its newline, if it begins with \";;; \"."
   filter)
 
 (define (gdn-top-repl)
-  "Kick off the REPL for Guidance."
+  "Kick off the REPL for Guidance.  Returns its exit status."
+  (dynamic-wind
+    (lambda () (set! *repl-thread* (current-thread)))
+    top-repl
+    (lambda () (set! *repl-thread* #f))))
+
+(define (top-repl)
   ;; Note that there is no signal handler here, because we handle
   ;; signals in the GTK main loop.
   (print-error-on-exception

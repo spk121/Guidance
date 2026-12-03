@@ -2025,6 +2025,23 @@ sends INPUT."
       (lambda () (set! %load-path saved))))
   (check "the REPL goes on" (output-contains? "→ alive")))
 
+(define-test "misuse: gdn-async-poll called in another thread"
+  (run-repl (list '(eval "(begin
+                            (request-stop!)
+                            (join-thread (call-with-new-thread gdn-async-poll))
+                            (display \"joined\\n\")
+                            (gdn-async-poll)
+                            'not-reached)")
+                  '(eval "'alive")
+                  '(quit 0)))
+  (check "does nothing there"
+         (and (output-contains? "joined")
+              (not (output-contains? "unknown prompt"))
+              (not (output-contains? "ended the thread"))))
+  (check "the Stop is still there to be taken"
+         (and (output-order? "joined" "Stopped." "→ alive")
+              (not (output-contains? "not-reached")))))
+
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 (format #t "~%~a known failure~:p, not counted~%" *known-failures*)
