@@ -20,56 +20,21 @@
 #include "guidance-application-window.h"
 #include "guidance-config.h"
 
-typedef enum
-{
-  GDN_APPLICATION_MODE_UNKNOWN,
-  GDN_APPLICATION_MODE_GUIDED,
-  GDN_APPLICATION_MODE_REPL
-} GdnApplicationMode;
-
 struct _GdnApplication
 {
   GtkApplication parent_instance;
-  gulong         activate_handler_id;
-  GdnApplicationMode mode;
-  int            argc;
-  char **        argv;
-  char *         args;
 };
 
 G_DEFINE_TYPE (GdnApplication, gdn_application, GTK_TYPE_APPLICATION)
 
-GdnApplication *_default = NULL;
-
 static void
 gdn_application_init (G_GNUC_UNUSED GdnApplication *app)
 {
-#ifdef REPL_MODE
-  app->mode = GDN_APPLICATION_MODE_REPL;
-#else
-  app->mode = GDN_APPLICATION_MODE_GUIDED;
-#endif
 }
 
 static void
-application_finalize (GObject *object)
+gdn_application_class_init (G_GNUC_UNUSED GdnApplicationClass *klass)
 {
-  GdnApplication *self = GDN_APPLICATION (object);
-  g_strfreev (self->argv);
-  self->argv = NULL;
-  self->argc = 0;
-  self->mode = GDN_APPLICATION_MODE_UNKNOWN;
-
-  /* Don't forget to chain up. */
-  G_OBJECT_CLASS (gdn_application_parent_class)->finalize (object);
-}
-
-static void
-gdn_application_class_init (GdnApplicationClass *klass)
-{
-  GObjectClass *gobj_class = G_OBJECT_CLASS (klass);
-
-  gobj_class->finalize = application_finalize;
 }
 
 static void
@@ -156,12 +121,5 @@ gdn_application_new (void)
   g_action_map_add_action (G_ACTION_MAP (app), G_ACTION (quit));
   g_object_unref (quit);
 
-  _default = app;
   return app;
-}
-
-GdnApplication *
-gdn_application_get_default (void)
-{
-  return _default;
 }

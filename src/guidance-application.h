@@ -26,5 +26,4 @@ G_BEGIN_DECLS
 G_DECLARE_FINAL_TYPE (GdnApplication, gdn_application, GDN, APPLICATION, GtkApplication)
 
 GdnApplication *gdn_application_new (void);
-GdnApplication *gdn_application_get_default (void);
 G_END_DECLS

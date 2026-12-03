@@ -25,7 +25,6 @@ struct _GdnTrapView
 {
   GtkBox parent_instance;
 
-  GtkScrolledWindow *  scrolled_window;
   GtkColumnView *      column_view;
   GtkColumnViewColumn *name_col;
   GtkColumnViewColumn *index_col;

@@ -228,16 +228,6 @@ gdn_terminal_view_connect_ports (GdnTerminalView *self,
 }
 
 void
-gdn_terminal_view_disconnect_lisp_ports (GdnTerminalView *self)
-{
-  g_source_remove (self->input_source);
-  self->input_source = 0;
-  g_source_remove (self->prompt_source);
-  self->prompt_source = 0;
-  self->output_fd = STDOUT_FILENO;
-}
-
-void
 gdn_terminal_view_focus_entry (GdnTerminalView *self)
 {
   gtk_widget_grab_focus (GTK_WIDGET (self->input_entry));
