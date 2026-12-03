@@ -55,6 +55,34 @@
             gdn-get-environment))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+;; ARGUMENTS
+
+;; The procedures here that are called from outside, by C or by
+;; whoever is at the prompt, check what they are given, and fail as a
+;; primitive of Guile's does: before anything is done, and naming the
+;; procedure and the argument.
+
+(define (check-type ok? who position value)
+  "Raises a wrong-type-arg error for VALUE, argument number POSITION
+of the procedure named WHO, unless OK? is true."
+  (unless ok?
+    (scm-error 'wrong-type-arg who
+               "Wrong type argument in position ~A: ~S"
+               (list position value) (list value))))
+
+(define (check-range ok? who position value)
+  "Raises an out-of-range error for VALUE, argument number POSITION of
+the procedure named WHO, unless OK? is true."
+  (unless ok?
+    (scm-error 'out-of-range who
+               "Argument ~A out of range: ~S"
+               (list position value) (list value))))
+
+(define (list-of? pred x)
+  "True if X is a proper list whose elements all satisfy PRED."
+  (and (list? x) (every pred x)))
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; COMMAND LINE
 
 ;; Guidance takes a subset of Guile's command-line options, so that it
@@ -77,7 +105,8 @@
           (let ((datum (call-with-input-string value read)))
             (and (pair? datum) datum)))
         (lambda args #f))
-      (string->symbol value)))
+      (and (not (string-null? value))
+           (string->symbol value))))
 
 (define (gdn-parse-command-line args)
   "Parses Guidance's command-line arguments, ARGS, not including the
@@ -95,7 +124,10 @@ program name.  Returns an alist with these keys:
                   as (@ (my module) main), or #f
   arguments       the program's ARGs
   notes           a list of messages about options that are ignored
-  errors          a list of messages about bad arguments"
+  errors          a list of messages about bad arguments
+
+ARGS must be a list of strings."
+  (check-type (list-of? string? args) "gdn-parse-command-line" 1 args)
   (define load-path '())
   (define compiled-path '())
   (define load-files '())
@@ -110,6 +142,11 @@ program name.  Returns an alist with these keys:
   (define (error! fmt . args)
     (set! errors (cons (apply format #f fmt args) errors)))
   (define (finish script expression arguments)
+    ;; As when a shell is given '' for the program.
+    (when (and script (string-null? script))
+      (error! "the name of the program is empty")
+      (set! script #f)
+      (set! arguments '()))
     `((load-path . ,(reverse load-path))
       (compiled-path . ,(reverse compiled-path))
       (load-files . ,(reverse load-files))
@@ -597,6 +634,12 @@ path.
 CURRENT-FRAMES are the frames of a paused program.  Those already at
 the line will return into it when the program resumes; that is not
 reaching the line, so their first hit is ignored."
+  (define who "gdn-trap-at-line")
+  (check-type (and (string? file) (absolute-file-name? file)) who 1 file)
+  (check-type (exact-integer? user-line) who 2 user-line)
+  (check-range (>= user-line 1) who 2 user-line)
+  (check-type (procedure? handler) who 3 handler)
+  (check-type (list-of? frame? current-frames) who 4 current-frames)
   (define line (1- user-line))
   (define (enable current-frames)
     (let ((subtraps '())
@@ -663,6 +706,8 @@ reaching the line, so their first hit is ignored."
 symbol, as two values, or #f and #f if PROC is not the value of a
 binding with its own name.  MODULE is looked in first, then the other
 loaded modules."
+  (check-type (procedure? proc) "gdn-procedure-binding" 1 proc)
+  (check-type (module? module) "gdn-procedure-binding" 2 module)
   (let ((name (procedure-name proc)))
     (define (binding-in module)
       (let ((variable (module-variable module name)))
@@ -682,6 +727,8 @@ loaded modules."
 whenever the procedure that VARIABLE holds at the time is called.  As
 with Guile's own procedure traps, procedures that share their code,
 such as the closures made by one `lambda', are not told apart."
+  (check-type (variable? variable) "gdn-trap-at-binding" 1 variable)
+  (check-type (procedure? handler) "gdn-trap-at-binding" 2 handler)
   (define (apply-hook frame)
     (when (variable-bound? variable)
       (let ((proc (variable-ref variable)))
@@ -1138,6 +1185,8 @@ gdn-error-frames or gdn-frame-frames, or #f for an empty backtrace.
 TOP-FRAME? should be true if the first frame is the one executing, as
 when the program is paused by a trap.  Returns a vector of backtrace
 entries, as described above."
+  (check-type (or (not frames) (list-of? frame? frames))
+              "gdn-get-backtrace" 1 frames)
   (if (and frames (pair? frames))
       (let ((entries
              (list->vector

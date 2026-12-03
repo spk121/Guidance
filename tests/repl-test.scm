@@ -2052,6 +2052,79 @@ sends INPUT."
          (= 1 (count-occurrences "Welcome to Guidance")))
   (check "the REPL goes on" (output-contains? "→ alive")))
 
+(define (raises? key thunk)
+  "True if THUNK raises an exception with KEY."
+  (catch #t
+    (lambda () (thunk) #f)
+    (lambda (k . args) (eq? k key))))
+
+(define (check-refused key description thunk)
+  (check (format #f "~a is refused" description) (raises? key thunk)))
+
+(define (this-frame) (stack-ref (make-stack #t) 0))
+
+(define-test "misuse: gdn-get-backtrace"
+  (check "#f is no frames" (equal? (gdn-get-backtrace #f) #()))
+  (check "and so is the empty list" (equal? (gdn-get-backtrace '()) #()))
+  (check "a list of frames is taken"
+         (= 1 (vector-length (gdn-get-backtrace (list (this-frame)) #t))))
+  (for-each (lambda (bad)
+              (check-refused 'wrong-type-arg (format #f "~s" bad)
+                             (lambda () (gdn-get-backtrace bad))))
+            (list 42 "frames" '(1 2) (vector) #t))
+  (check-refused 'wrong-type-arg "an improper list"
+                 (lambda () (gdn-get-backtrace (cons (this-frame) 5)))))
+
+(define-test "misuse: gdn-trap-at-line"
+  (let ((file (program "procs.scm"))
+        (handler (lambda (frame) #t)))
+    (define (refused key description . args)
+      (check-refused key description
+                     (lambda () (apply gdn-trap-at-line args))))
+    (refused 'wrong-type-arg "a file that is a number" 42 3 handler)
+    (refused 'wrong-type-arg "a file that is a symbol" 'procs.scm 3 handler)
+    (refused 'wrong-type-arg "a relative file" "procs.scm" 3 handler)
+    (refused 'wrong-type-arg "a line that is a string" file "3" handler)
+    (refused 'wrong-type-arg "a line with a fraction" file 1.5 handler)
+    (refused 'out-of-range "line 0" file 0 handler)
+    (refused 'out-of-range "a line below 0" file -5 handler)
+    (refused 'wrong-type-arg "a handler that is not a procedure" file 3 42)
+    (refused 'wrong-type-arg "frames that are not a list" file 3 handler 42)
+    (refused 'wrong-type-arg "frames that are not frames" file 3 handler
+             '(1 2))
+    (let ((trap (gdn-trap-at-line file 3 handler (list (this-frame)))))
+      (check "what is right is taken" (procedure? trap))
+      ;; Disable it, which takes its hook off the VM.
+      (trap))))
+
+(define-test "misuse: the traps on bindings"
+  (check-refused 'wrong-type-arg "a trap on what is not a variable"
+                 (lambda () (gdn-trap-at-binding 42 car)))
+  (check-refused 'wrong-type-arg "a handler that is not a procedure"
+                 (lambda () (gdn-trap-at-binding (make-variable car) 42)))
+  (check-refused 'wrong-type-arg "the binding of what is not a procedure"
+                 (lambda () (gdn-procedure-binding 42 (current-module))))
+  (check-refused 'wrong-type-arg "a module that is not one"
+                 (lambda () (gdn-procedure-binding car '(guile))))
+  (check-refused 'wrong-type-arg "add-trap-at-procedure-call! with a string"
+                 (lambda () (add-trap-at-procedure-call! "car"))))
+
+(define-test "misuse: gdn-parse-command-line"
+  (for-each (lambda (bad)
+              (check-refused 'wrong-type-arg (format #f "~s" bad)
+                             (lambda () (gdn-parse-command-line bad))))
+            (list 42 "x.scm" '(1) '("x.scm" foo) '("x.scm" . "y")))
+  (let ((options (gdn-parse-command-line '("" "arg"))))
+    (check "an empty name is no program"
+           (and (not (assq-ref options 'script))
+                (null? (assq-ref options 'arguments))
+                (pair? (assq-ref options 'errors)))))
+  (let ((options (gdn-parse-command-line '("-e" "" "x.scm"))))
+    (check "an empty name is no function"
+           (and (not (assq-ref options 'entry))
+                (pair? (assq-ref options 'errors))
+                (equal? (assq-ref options 'script) "x.scm")))))
+
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 (format #t "~%~a known failure~:p, not counted~%" *known-failures*)

@@ -2408,17 +2408,32 @@ What goes wrong and is survived:
       enters error mode, with nothing on the stack to look at.  The
       frame that defeats `slip-of-the-operator?` is that of the
       primitive that failed, which has no source.
-- [ ] **`gdn-get-backtrace` takes anything.**  `'(1 2)` gives two
+- [x] **`gdn-get-backtrace` takes anything.**  `'(1 2)` gives two
       entries of nothing, `"(λ)"` and `"(top level)"`; an improper
       list fails in `map`; a vector or 42 gives `#()`.
-- [ ] **`gdn-trap-at-line` takes anything.**  A file that is 42, a
+
+      Fixed: it takes `#f` or a proper list of frames, and anything else
+      is a `wrong-type-arg` error that names it, raised before anything
+      is done.
+- [x] **`gdn-trap-at-line` takes anything.**  A file that is 42, a
       line that is 0, -5 or 1.5, a handler that is not a procedure:
       all make a trap, which never fires or fails when it does.
       `"3"` for the line fails in `-`.
-- [ ] **`gdn-parse-command-line`**: an argument that is not a string,
+
+      Fixed: the file must be a string and an absolute path, the line an
+      exact integer of 1 or more, the handler a procedure and the frames
+      a list of frames.  Anything else is a `wrong-type-arg` or
+      `out-of-range` error, and no trap is made.  `gdn-trap-at-binding`
+      and `gdn-procedure-binding` check theirs likewise.
+- [x] **`gdn-parse-command-line`**: an argument that is not a string,
       or arguments that are not a list, fail in `string=?` or `car`;
       `""` becomes the program; `-e ""` gives the symbol with no
       name.
+
+      Fixed: the arguments must be a list of strings.  An empty string
+      where the program should be is reported, "the name of the program
+      is empty", and there is then no program; `-e ""` is reported as a
+      function that cannot be read.
 - [ ] **An exception with arguments like an error's but wrong.**
       `(throw 'misc "who" "bad ~a ~a" '(1) #f)` prints "FORMAT:
       INTERNAL ERROR IN FORMAT-ERROR!" and "Error while printing
