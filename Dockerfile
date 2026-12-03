@@ -1,7 +1,7 @@
 # Guidance, built and installed, with what it was built from: the GTK 4
 # and Guile development packages.  Published by
 # .github/workflows/package.yml.
-FROM ubuntu:24.04
+FROM ubuntu:26.04
 
 # Links the published package to its repository on GitHub.
 LABEL org.opencontainers.image.source="https://github.com/spk121/Guidance" \

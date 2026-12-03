@@ -77,6 +77,26 @@ xgtk_set_closed (void)
   g_atomic_int_set (&closed, TRUE);
 }
 
+void
+xgtk_widget_class_name_template_object (GtkWidgetClass *widget_class,
+                                        const char *    id)
+{
+  /* Named, so that it can be asked for, with no place in the widget
+   * to be stored in. */
+  gtk_widget_class_bind_template_child_full (widget_class, id, FALSE, 0);
+}
+
+gpointer
+xgtk_widget_ref_template_object (GtkWidget * widget,
+                                 GType       widget_type,
+                                 const char *id)
+{
+  GObject *object = gtk_widget_get_template_child (widget, widget_type, id);
+
+  g_assert_nonnull (object);
+  return g_object_ref (object);
+}
+
 typedef struct
 {
   GListStore *store;

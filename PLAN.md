@@ -66,7 +66,9 @@ Decisions (assumed; revisit if needed)
 
 1. Keep the current architecture: Guile runs on a worker thread in the
    same process, talking to GTK over PTYs.
-2. Minimum versions: GTK >= 4.10, Guile >= 3.0.9.
+2. Minimum versions: GTK >= 4.22, GLib >= 2.88, Guile >= 3.0.11:
+   what Ubuntu 26.04 has.  Everything is baselined to that.  (They
+   were GTK 4.10 and Guile 3.0.9 until Phase 8; see there.)
 3. Procedure breakpoints are supported for compiled code; loaded files
    are auto-compiled.
 
@@ -206,7 +208,7 @@ A container image has since come back, for trying Guidance without
 building it.
 
 - [x] A GitHub Actions workflow, `.github/workflows/build.yml`, that
-      builds Guidance on Ubuntu 24.04 and runs `meson test`, in one job
+      builds Guidance on Ubuntu 26.04 and runs `meson test`, in one job
       as is and in another with ASan and UBSan.  On failure, it keeps
       the test log as an artifact.
 - [x] A container image, from the `Dockerfile`: Guidance installed,
@@ -799,7 +801,9 @@ Things noticed along the way that the items above do not cover.
   Both are dealt with, but the pattern invites more.  It also drives
   a window with no window manager, where only the window under the
   pointer gets keys, and it cannot work a file dialog.
-- **The compile options are tuned to Guile 3.0.9.**  Which four
+- **The compile options are tuned to Guile 3.0.9.**  (They were
+  since found to hold on 3.0.11, which is now the minimum: the
+  variable and stepping tests pass there.)  Which four
   optimizations to turn off was found by experiment.  Another
   version of Guile may rename variables in another pass.  The test
   in `tests/repl-test.scm` would catch that.
@@ -2008,6 +2012,50 @@ An error in a procedure defined at the prompt shows a frame of
 Guidance's own on the Backtrace page: `(call-with-program-ports _)`,
 at `repl.scm:282`.
 
+#### The move to Ubuntu 26.04
+
+GTK deprecates often, and a minimum that trails the version in use
+means writing things one way now and another later.  So the build,
+the tests and the container image all moved from Ubuntu 24.04 to
+26.04, and Guidance asks for the GTK and GLib that 26.04 has: GTK
+4.22 and GLib 2.88.  Guile there is 3.0.11; Guidance had been
+developed on 3.0.9.
+
+Building and testing on 26.04 turned up two things:
+
+- **The compiler's warnings were lost on Guile 3.0.10 and later.**
+  Guidance passes Guile's warnings through a port of its own, which
+  takes out the compiler's notes about what it is compiling.  Guile
+  3.0.9 made such a port without a buffer; later versions give it
+  one, and since nothing ever closed or filled it, a warning such as
+  "possibly unbound variable" stayed in it and was never shown.  The
+  port is now set to pass on what it is given at once.  Two REPL
+  tests caught this.
+- **The GUI test's function keys did nothing.**  Asked to press
+  "F5", `xdotool` looks for a key that gives that symbol; with the
+  keyboard descriptions in 26.04 it finds one that needs Alt, and
+  presses Alt+F5.  This is the test's tool, not Guidance: a keyboard
+  sends a key's code, and by its code F5 works.  The test now sends
+  function keys by code.
+
+With those, the build has no warnings on GTK 4.22, and `meson test`
+passes 5 of 5 on 26.04, plain and with the sanitizers.  The
+container image builds from `ubuntu:26.04`, passes the workflow's
+checks, and draws its window.
+
+Guile's minimum went with the rest, to 3.0.11.  The tests passed on
+3.0.9 the day of the move, but nothing would test it afterwards, and
+a minimum that is not tested is a guess.  Everything is baselined to
+what the Ubuntu 26.04 image has.
+
+Left as they were:
+
+- **`GtkShortcutsWindow`**, deprecated from GTK 4.18 and so now a
+  deprecated widget on the version Guidance requires.  It is named
+  only in a `.ui` file, so the compiler says nothing, and it works.
+  Its replacement can now be used.
+- Guidance can no longer be built on Ubuntu 24.04.
+
 #### After this: a rework in GTK 4's own idiom
 
 With the items above dealt with, the C code is in clean shape, but it
@@ -2059,7 +2107,15 @@ looking and working as before:
       left, and no fields for its columns: only the registering of
       the types that the markup names, and the taking of new rows
       from the REPL.
-- [ ] Traps.
+- [x] **Traps.**  The first page with cells that are not text.
+      `GdnTrapInfo` has properties, and `trap-view.ui` the page.  The
+      Delete button has no C of its own: it names an action of the
+      page, `trap.delete`, installed with
+      `gtk_widget_class_install_action`, and its target is bound to
+      a property of the row.  The Active switch shows the row's
+      `enabled` by a binding, and reports a change by a signal, whose
+      handler is the one procedure left for a cell.
+      `guidance-trap-view.c` fell from 451 lines to 202.
 - [ ] Environment.
 - [ ] Modules.
 - [ ] Backtrace.
@@ -2081,9 +2137,45 @@ What the first page taught:
   `guidance-xgtk.h`.  To ask for it by name, the class must name it
   with `gtk_widget_class_bind_template_child_full`, with no place in
   the object to store it; without that, asking returns nothing.
-- A cell's markup uses `GtkListItem` as its template class.  That
-  holds from GTK 4.10, which Guidance asks for, to 4.14, where a
-  column view's cells are still list items underneath.
+- A cell's markup uses `GtkColumnViewCell` as its template class,
+  which GTK has from 4.12.  The page was first written with
+  `GtkListItem`, which was all that 4.10 had and still worked on
+  4.14; rather than carry that through every page and change it
+  later, the minimum was raised first: to 4.12, and then, with the
+  move below, to 4.22.
 - The page brought its own scrolled window, and the window had put
   it inside another; naming the page in the window's markup removed
   the outer one.
+
+What the second, Traps, added:
+
+- A button in a row wants an action, not a handler.  The page
+  installs the action; the button's markup names it and binds its
+  target to the row.  The target is a `GVariant`, so the row object
+  has a property that is the index as one.  Nothing is connected,
+  and nothing holds a reference to anything.
+- A cell written inside the page's file can use the page's
+  callbacks.  Its markup names the handler in a `<signal>`, and the
+  class names the procedure with
+  `gtk_widget_class_bind_template_callback`, exactly as for a widget
+  of the page itself.  The page was first written on the belief that
+  it could not: the cell was a file of its own, and the page made
+  its factory with a `GtkBuilderCScope`.  That was reasoned, not
+  tried.  Tried, the plain way works, and the file and the scope are
+  gone.  Seen: moving the switch turns the trap off and on, as
+  `trap-enabled?` says.
+- Two beliefs about what markup cannot do were written down here as
+  learned before they were tried, and both were wrong.  Try the
+  plain way first, and write down what was seen.
+- A label can be bound to a number: GTK turns the value into text.
+  The page was first written with a second property, the index as
+  text, on the belief that it could not, which was not tried until
+  later.  That property is gone.  A derived, read-only property is
+  still the place for what a cell would otherwise have to compute,
+  as the action's target is; but try the plain binding first.
+- A switch bound to the row is set whenever the row is bound, which
+  looks to its handler like the operator moving it.  The handler
+  tells the two apart as before, by whether the switch now differs
+  from the row.
+- The taking of the list from the template is now two procedures in
+  `guidance-xgtk.c`, used by both pages.

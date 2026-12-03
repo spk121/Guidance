@@ -46,6 +46,22 @@ void xgtk_invoke_on_main_full (int priority, GSourceFunc func, gpointer data,
  * thread only. */
 void xgtk_set_closed (void);
 
+/* An object that a widget's template makes, such as the list behind a
+ * page, and that the widget must keep past the disposing of the
+ * template: the REPL thread reads a page's list to hand it new rows,
+ * and may do so after the window has closed.  A child that the
+ * template stores in the widget is let go of when the template is
+ * disposed of, so such an object is not stored for us.
+ *
+ * In class_init, after the template is set, name the object, by its id
+ * in the markup; in init, after the template is made, take a reference
+ * to it, to be dropped in finalize. */
+void     xgtk_widget_class_name_template_object (GtkWidgetClass *widget_class,
+                                                 const char *    id);
+gpointer xgtk_widget_ref_template_object (GtkWidget * widget,
+                                          GType       widget_type,
+                                          const char *id);
+
 /* Replaces the entire contents of STORE with the objects in ITEMS, on
  * the GTK main thread.  Takes ownership of ITEMS, which should own
  * its elements (e.g. created with g_ptr_array_new_with_free_func

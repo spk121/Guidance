@@ -19,19 +19,20 @@
 #include "guidance-trap-view.h"
 #include "guidance-trap-info.h"
 #include "guidance-xgtk.h"
-#include <glib-unix.h>
 
+/* The Traps page: the breakpoints and other traps, each with a switch
+ * to turn it off and on and a button to delete it.  The REPL makes the
+ * rows.
+ *
+ * The page is in trap-view.ui, cells and all; see there.  What is left
+ * for C is to register what the markup names, to answer the Delete
+ * button's action and the Active switch's signal, and to take new rows
+ * from the REPL. */
 struct _GdnTrapView
 {
   GtkBox parent_instance;
 
-  GtkColumnView *      column_view;
-  GtkColumnViewColumn *name_col;
-  GtkColumnViewColumn *index_col;
-  GtkColumnViewColumn *active_col;
-  GtkColumnViewColumn *delete_col;
-
-  GListStore *store;
+  GListStore *         store; /* of GdnTrapInfo; made in trap-view.ui */
 };
 
 G_DEFINE_TYPE (GdnTrapView, gdn_trap_view, GTK_TYPE_BOX)
@@ -43,67 +44,51 @@ enum
   N_SIGNALS
 };
 
-////////////////////////////////////////////////////////////////
-// DECLARATIONS
-////////////////////////////////////////////////////////////////
 static unsigned signals[N_SIGNALS];
 static SCM      scm_trap_view_type = SCM_BOOL_F;
 
-typedef void (*factory_func_t) (GtkListItemFactory *self,
-                                GtkListItem *       listitem,
-                                gpointer            user_data);
+////////////////////////////////////////////////////////////////
+// SIGNAL HANDLERS
+////////////////////////////////////////////////////////////////
 
-static void set_column_view_model (GtkColumnView *view, GListModel *model);
-static void add_column_factory (GtkColumnViewColumn *col,
-                                factory_func_t       setup,
-                                factory_func_t       bind,
-                                factory_func_t       unbind,
-                                gpointer             user_data);
+/* The action "trap.delete", which a row's Delete button activates with
+ * the trap's index as its target. */
+static void
+trap_delete_action (GtkWidget *                widget,
+                    G_GNUC_UNUSED const char *action_name,
+                    GVariant *                 parameter)
+{
+  g_signal_emit (widget, signals[DELETE_TRAP], 0,
+                 (int) g_variant_get_int32 (parameter));
+}
 
-static void name_setup (GtkListItemFactory *factory,
-                        GtkListItem *       list_item,
-                        void *              user_data);
-static void name_bind (GtkListItemFactory *factory,
-                       GtkListItem *       list_item,
-                       void *              user_data);
-static void name_unbind (GtkListItemFactory *factory,
-                         GtkListItem *       list_item,
-                         void *              user_data);
-static void index_setup (GtkListItemFactory *factory,
-                         GtkListItem *       list_item,
-                         void *              user_data);
-static void index_bind (GtkListItemFactory *factory,
-                        GtkListItem *       list_item,
-                        void *              user_data);
-static void index_unbind (GtkListItemFactory *factory,
-                          GtkListItem *       list_item,
-                          void *              user_data);
-static void active_setup (GtkListItemFactory *factory,
-                          GtkListItem *       list_item,
-                          void *              user_data);
-static void active_bind (GtkListItemFactory *factory,
-                         GtkListItem *       list_item,
-                         void *              user_data);
-static void active_unbind (GtkListItemFactory *factory,
-                           GtkListItem *       list_item,
-                           void *              user_data);
-static void delete_setup (GtkListItemFactory *factory,
-                          GtkListItem *       list_item,
-                          void *              user_data);
-static void delete_bind (GtkListItemFactory *factory,
-                         GtkListItem *       list_item,
-                         void *              user_data);
-static void delete_unbind (GtkListItemFactory *factory,
-                           GtkListItem *       list_item,
-                           void *              user_data);
+/* A row's Active switch has changed: named as the handler of its
+ * "notify::active" in trap-view.ui.
+ *
+ * It changes when the operator moves it, which asks for the trap to be
+ * enabled or disabled; and when its row is bound to a trap, which sets
+ * it to the trap's state and asks for nothing.  The two are told apart
+ * by whether the switch now differs from the trap. */
+static void
+trap_active_changed (GtkSwitch *               swtch,
+                     G_GNUC_UNUSED GParamSpec *pspec,
+                     GtkColumnViewCell *       cell)
+{
+  GdnTrapInfo *info = gtk_column_view_cell_get_item (cell);
+  GtkWidget *  view = gtk_widget_get_ancestor (GTK_WIDGET (swtch),
+                                               GDN_TYPE_TRAP_VIEW);
+  gboolean     active = gtk_switch_get_active (swtch);
+
+  if (info != NULL && view != NULL
+      && active != gdn_trap_info_get_enabled (info))
+    g_signal_emit (view, signals[ENABLE_TRAP], 0,
+                   gdn_trap_info_get_index (info), active);
+}
 
 ////////////////////////////////////////////////////////////////
 // INITIALIZATION
 ////////////////////////////////////////////////////////////////
 
-/* The lists are kept until the object is finalized, not let go of
- * here: the REPL thread reads them, to hand them new rows, and may do
- * so after the window has closed. */
 static void
 gdn_trap_view_dispose (GObject *object)
 {
@@ -111,6 +96,7 @@ gdn_trap_view_dispose (GObject *object)
   G_OBJECT_CLASS (gdn_trap_view_parent_class)->dispose (object);
 }
 
+/* The list is kept until here; see xgtk_widget_ref_template_object. */
 static void
 gdn_trap_view_finalize (GObject *object)
 {
@@ -128,19 +114,18 @@ gdn_trap_view_class_init (GdnTrapViewClass *klass)
   G_OBJECT_CLASS (klass)->dispose = gdn_trap_view_dispose;
   G_OBJECT_CLASS (klass)->finalize = gdn_trap_view_finalize;
 
+  /* The markup names this type, which must be known before it is
+   * read. */
+  g_type_ensure (GDN_TRAP_INFO_TYPE);
   gtk_widget_class_set_template_from_resource (
       widget_class, "/com/lonelycactus/Guidance/gtk/trap-view.ui");
+  /* Named in the markup of the Active column's cell. */
+  gtk_widget_class_bind_template_callback (widget_class,
+                                           trap_active_changed);
+  xgtk_widget_class_name_template_object (widget_class, "store");
 
-#define BIND(x)                                                                \
-  gtk_widget_class_bind_template_child (widget_class, GdnTrapView, x)
-
-  BIND (column_view);
-  BIND (name_col);
-  BIND (index_col);
-  BIND (active_col);
-  BIND (delete_col);
-
-#undef BIND
+  gtk_widget_class_install_action (widget_class, "trap.delete", "i",
+                                   trap_delete_action);
 
   signals[ENABLE_TRAP] =
       g_signal_new ("enable-trap", G_TYPE_FROM_CLASS (klass),
@@ -156,242 +141,8 @@ static void
 gdn_trap_view_init (GdnTrapView *self)
 {
   gtk_widget_init_template (GTK_WIDGET (self));
-
-  self->store = g_list_store_new (GDN_TRAP_INFO_TYPE);
-
-  set_column_view_model (self->column_view, G_LIST_MODEL (self->store));
-  add_column_factory (self->name_col, name_setup, name_bind, name_unbind,
-                      self);
-  add_column_factory (self->index_col, index_setup, index_bind, index_unbind,
-                      self);
-  add_column_factory (self->active_col, active_setup, active_bind,
-                      active_unbind, self);
-  add_column_factory (self->delete_col, delete_setup, delete_bind,
-                      delete_unbind, self);
-}
-
-////////////////////////////////////////////////////////////////
-// SIGNAL HANDLERS
-////////////////////////////////////////////////////////////////
-
-/* The Delete button asks for the row's trap to be deleted. */
-static void
-delete_activate (GtkButton *button, gpointer user_data)
-{
-  GtkListItem *list_item = user_data;
-  GdnTrapInfo *info = gtk_list_item_get_item (list_item);
-  GdnTrapView *view = g_object_get_data (G_OBJECT (button), "view");
-
-  if (info != NULL)
-    g_signal_emit (view, signals[DELETE_TRAP], 0,
-                   gdn_trap_info_get_index (info));
-}
-
-/* The Active switch asks for the row's trap to be enabled or
- * disabled.  Binding a row also sets the switch, which is ignored
- * because it matches the trap's state. */
-static void
-active_toggled (GtkSwitch *swtch, G_GNUC_UNUSED GParamSpec *pspec,
-                gpointer user_data)
-{
-  GtkListItem *list_item = user_data;
-  GdnTrapInfo *info = gtk_list_item_get_item (list_item);
-  GdnTrapView *view = g_object_get_data (G_OBJECT (swtch), "view");
-  gboolean     active = gtk_switch_get_active (swtch);
-
-  if (info != NULL && active != gdn_trap_info_get_active (info))
-    g_signal_emit (view, signals[ENABLE_TRAP], 0,
-                   gdn_trap_info_get_index (info), active);
-}
-
-static void
-name_setup (G_GNUC_UNUSED GtkListItemFactory *factory,
-            GtkListItem *                     list_item,
-            G_GNUC_UNUSED gpointer            user_data)
-{
-  GtkLabel * label;
-
-  label = GTK_LABEL (gtk_label_new (""));
-  gtk_label_set_xalign (label, 0);
-  gtk_label_set_width_chars (label, 30);
-  gtk_label_set_ellipsize (label, PANGO_ELLIPSIZE_END);
-  gtk_list_item_set_child (list_item, GTK_WIDGET (label));
-}
-
-static void
-name_bind (G_GNUC_UNUSED GtkListItemFactory *factory,
-           GtkListItem *                     list_item,
-           G_GNUC_UNUSED gpointer            user_data)
-{
-  GtkLabel *   label;
-  GdnTrapInfo *info;
-  GObject *    obj;
-
-  label = GTK_LABEL (gtk_list_item_get_child (list_item));
-  obj = gtk_list_item_get_item (list_item);
-  info = GDN_TRAP_INFO (obj);
-  gtk_label_set_text (label, gdn_trap_info_get_name (info));
-}
-
-static void
-name_unbind (G_GNUC_UNUSED GtkListItemFactory *factory,
-             GtkListItem *                     list_item,
-             G_GNUC_UNUSED gpointer            user_data)
-{
-  GtkLabel * label;
-
-  label = GTK_LABEL (gtk_list_item_get_child (list_item));
-  gtk_label_set_text (label, "");
-}
-
-static void
-index_setup (G_GNUC_UNUSED GtkListItemFactory *factory,
-             GtkListItem *                     list_item,
-             G_GNUC_UNUSED gpointer            user_data)
-{
-  GtkLabel *label;
-
-  label = GTK_LABEL (gtk_label_new (NULL));
-  gtk_list_item_set_child (list_item, GTK_WIDGET (label));
-}
-
-static void
-index_bind (G_GNUC_UNUSED GtkListItemFactory *factory,
-            GtkListItem *                     list_item,
-            G_GNUC_UNUSED gpointer            user_data)
-{
-  GtkLabel *   label;
-  GObject *    obj;
-  GdnTrapInfo *info;
-
-  label = GTK_LABEL (gtk_list_item_get_child (list_item));
-  obj = gtk_list_item_get_item (list_item);
-  info = GDN_TRAP_INFO (obj);
-  int   index = gdn_trap_info_get_index (info);
-  char *str;
-  str = g_strdup_printf ("%d", index);
-  gtk_label_set_text (label, str);
-  g_free (str);
-}
-
-static void
-index_unbind (G_GNUC_UNUSED GtkListItemFactory *factory,
-              GtkListItem *                     list_item,
-              G_GNUC_UNUSED gpointer            user_data)
-{
-  GtkLabel *label;
-
-  label = GTK_LABEL (gtk_list_item_get_child (list_item));
-  gtk_label_set_text (label, "");
-}
-
-static void
-active_setup (G_GNUC_UNUSED GtkListItemFactory *factory,
-              GtkListItem *                     list_item,
-              gpointer                          user_data)
-{
-  GtkBox *   box;
-  GtkSwitch *swtch;
-
-  box = GTK_BOX (gtk_box_new (GTK_ORIENTATION_VERTICAL, 0));
-  swtch = GTK_SWITCH (gtk_switch_new ());
-  gtk_widget_set_halign (GTK_WIDGET (swtch), GTK_ALIGN_START);
-  g_object_set_data (G_OBJECT (swtch), "view", user_data);
-  g_signal_connect (swtch, "notify::active", G_CALLBACK (active_toggled),
-                    list_item);
-  gtk_box_append (box, GTK_WIDGET (swtch));
-  gtk_list_item_set_child (list_item, GTK_WIDGET (box));
-}
-
-static void
-active_bind (G_GNUC_UNUSED GtkListItemFactory *factory,
-             GtkListItem *                     list_item,
-             G_GNUC_UNUSED gpointer            user_data)
-{
-  GtkBox *     box;
-  GtkSwitch *  swtch;
-  GObject *    obj;
-  GdnTrapInfo *info;
-
-  box = GTK_BOX (gtk_list_item_get_child (list_item));
-  swtch = GTK_SWITCH (gtk_widget_get_first_child (GTK_WIDGET (box)));
-  obj = gtk_list_item_get_item (list_item);
-  info = GDN_TRAP_INFO (obj);
-  gtk_switch_set_active (swtch, gdn_trap_info_get_active (info));
-}
-
-static void
-active_unbind (G_GNUC_UNUSED GtkListItemFactory *factory,
-               G_GNUC_UNUSED GtkListItem *list_item,
-               G_GNUC_UNUSED gpointer     user_data)
-{
-}
-
-static void
-delete_setup (G_GNUC_UNUSED GtkListItemFactory *factory,
-              GtkListItem *                     list_item,
-              gpointer                          user_data)
-{
-  GtkBox *   box;
-  GtkButton *button;
-
-  box = GTK_BOX (gtk_box_new (GTK_ORIENTATION_VERTICAL, 0));
-  button = GTK_BUTTON (gtk_button_new_from_icon_name ("edit-delete"));
-  gtk_widget_set_halign (GTK_WIDGET (button), GTK_ALIGN_START);
-  gtk_widget_set_tooltip_text (GTK_WIDGET (button), "Delete this trap");
-  g_object_set_data (G_OBJECT (button), "view", user_data);
-  gtk_box_append (box, GTK_WIDGET (button));
-  gtk_list_item_set_child (list_item, GTK_WIDGET (box));
-
-  g_signal_connect (G_OBJECT (button), "clicked", G_CALLBACK (delete_activate),
-                    list_item);
-}
-
-static void
-delete_bind (G_GNUC_UNUSED GtkListItemFactory *factory,
-             G_GNUC_UNUSED GtkListItem *list_item,
-             G_GNUC_UNUSED gpointer     user_data)
-{
-}
-
-static void
-delete_unbind (G_GNUC_UNUSED GtkListItemFactory *factory,
-               G_GNUC_UNUSED GtkListItem *list_item,
-               G_GNUC_UNUSED gpointer     user_data)
-{
-}
-
-////////////////////////////////////////////////////////////////
-// HELPER FUNCTIONS
-////////////////////////////////////////////////////////////////
-
-static void
-set_column_view_model (GtkColumnView *view, GListModel *model)
-{
-  GtkNoSelection *nosel_model;
-  /* The selection model takes the reference it is given; the view
-   * takes one of its own to the selection model. */
-  nosel_model =
-      gtk_no_selection_new (G_LIST_MODEL (g_object_ref (G_OBJECT (model))));
-  gtk_column_view_set_model (view, GTK_SELECTION_MODEL (nosel_model));
-  g_object_unref (nosel_model);
-}
-
-static void
-add_column_factory (GtkColumnViewColumn *col,
-                    factory_func_t       setup,
-                    factory_func_t       bind,
-                    factory_func_t       unbind,
-                    gpointer             user_data)
-{
-  GtkSignalListItemFactory *factory;
-  factory = GTK_SIGNAL_LIST_ITEM_FACTORY (gtk_signal_list_item_factory_new ());
-  g_signal_connect (factory, "setup", G_CALLBACK (setup), user_data);
-  g_signal_connect (factory, "bind", G_CALLBACK (bind), user_data);
-  g_signal_connect (factory, "unbind", G_CALLBACK (unbind), user_data);
-  gtk_column_view_column_set_factory (col, GTK_LIST_ITEM_FACTORY (factory));
-  /* The column holds it now. */
-  g_object_unref (factory);
+  self->store = xgtk_widget_ref_template_object (
+      GTK_WIDGET (self), GDN_TYPE_TRAP_VIEW, "store");
 }
 
 ////////////////////////////////////////////////////////////////
