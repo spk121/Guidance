@@ -1,69 +1,119 @@
 # Builds the container image of Guidance, checks that Guidance is
-# installed in it, and publishes it to this repository's packages, at
-# ghcr.io/spk121/guidance.
+# installed in it, publishes it to this repository's packages, at
+# ghcr.io/spk121/guidance, records where it was built, and then checks
+# the published image again, as someone would pull it.
 #
-# It runs when a tag is pushed, and when asked for by hand, from the
-# Actions page: Publish container package, Run workflow.  A tag
-# publishes the image under the tag's name; a run by hand on a branch
-# publishes it as sha-<commit>.  `latest' moves with a tag, and with a
-# run by hand on the default branch, but not with one on another
-# branch, which would put unreleased work under that name.
+# It runs when a release tag is pushed, and when asked for by hand,
+# from the Actions page (Publish container package, Run workflow), for
+# a tag that already exists.  The image is published under the tag's
+# name.  A pushed tag also moves `latest'; a run by hand does so
+# unless told not to, as for an old release.
 
 name: Publish container package
 
 on:
   push:
     tags:
-      - '**'
+      - 'v*'
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag to build (it must already exist)'
+        required: true
+      latest:
+        description: 'Also publish the image as latest (untick for an old release)'
+        type: boolean
+        default: true
 
 permissions:
   contents: read
-  packages: write
+  packages: write      # to push the image to ghcr.io
+  attestations: write  # to record where the image was built
+  id-token: write      # to sign that record
+
+# Runs for one tag, such as the push of it and a run by hand, wait for
+# each other, so that one cannot replace the image another is checking.
+concurrency:
+  group: package-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
 
 jobs:
   publish:
     runs-on: ubuntu-26.04
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      # A pushed tag always moves latest; a run by hand, when asked.
+      LATEST: ${{ github.event_name == 'push' || inputs.latest }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
 
-      - name: Build and verify image
-        env:
-          REPOSITORY: ${{ github.repository }}
-          REF_TYPE: ${{ github.ref_type }}
-          REF_NAME: ${{ github.ref_name }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          SHA: ${{ github.sha }}
+      - name: Name the image
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+
+      # Built into the local Docker daemon first, so that the image is
+      # checked before anything is published.  The Dockerfile gives the
+      # labels that are always the same; these are the ones that a
+      # release decides.
+      #
+      # --provenance=false: otherwise the pushed image is an index of
+      # the image and a record of its build, and ghcr.io then looks for
+      # the description in the index and finds none.  Where it was
+      # built is recorded below instead.
+      - name: Build
         run: |
-          image="ghcr.io/${REPOSITORY,,}"
-          if [ "$REF_TYPE" = tag ]; then
-            tag=$(printf '%s' "$REF_NAME" | sed -E 's/[^a-zA-Z0-9_.-]/-/g; s/^[.-]/_/; s/^(.{128}).*/\1/')
-            latest=yes
-          else
-            tag="sha-$SHA"
-            if [ "$REF_NAME" = "$DEFAULT_BRANCH" ]; then latest=yes; else latest=no; fi
-          fi
-          echo "IMAGE=$image" >> "$GITHUB_ENV"
-          echo "TAG=$tag" >> "$GITHUB_ENV"
-          echo "LATEST=$latest" >> "$GITHUB_ENV"
-          docker build -t "$image:$tag" .
-          docker run --rm -i "$image:$tag" <<'EOF'
-          set -eu
-          command -v guidance
-          guidance --version
-          guile --version
-          gsettings list-schemas | grep -Fx com.lonelycactus.Guidance
-          EOF
+          docker build --pull --provenance=false -t "$IMAGE:$TAG" \
+            --label "org.opencontainers.image.url=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.version=$TAG" \
+            --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
+            --label "org.opencontainers.image.created=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --label "org.opencontainers.image.licenses=GPL-3.0-or-later" \
+            .
 
-      - name: Log in to GHCR
+      - name: Check the image that was built
+        run: build-aux/test-image "$IMAGE:$TAG" "${TAG#v}"
+
+      - name: Log in to ghcr.io
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
 
-      - name: Push image
+      # The digest is the one that the registry gave for this push:
+      # the record below names it, and the last check pulls it.
+      - name: Push
+        id: push
         run: |
-          docker push "$IMAGE:$TAG"
-          if [ "$LATEST" = yes ]; then
+          set -o pipefail   # so that a failed push is not hidden by tee
+          docker push "$IMAGE:$TAG" | tee push.log
+          digest=$(sed -n "s/^$TAG: digest: \(sha256:[0-9a-f]\{64\}\) .*/\1/p" push.log)
+          if [ -z "$digest" ]; then
+            echo "::error::no digest in the output of docker push"
+            exit 1
+          fi
+          if [ "$LATEST" = true ]; then
             docker tag "$IMAGE:$TAG" "$IMAGE:latest"
             docker push "$IMAGE:latest"
           fi
+          echo "Pushed $IMAGE@$digest"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      # A statement, which cannot be forged, of the workflow, commit
+      # and repository that built the image, kept on the repository's
+      # Attestations page.  Check it with
+      #   gh attestation verify oci://ghcr.io/spk121/guidance:TAG --owner spk121
+      - name: Record where the image was built
+        uses: actions/attest@v4
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+
+      # Without the local copies, so that this pulls the image from
+      # the registry, as someone trying Guidance would.
+      - name: Check the image that was published
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          docker image rm "$IMAGE:$TAG"
+          [ "$LATEST" != true ] || docker image rm "$IMAGE:latest"
+          build-aux/test-image "$IMAGE@$DIGEST" "${TAG#v}"

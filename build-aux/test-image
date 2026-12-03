@@ -1,0 +1,35 @@
+#!/bin/sh
+# Checks a container image of Guidance: that Guidance is installed in
+# it, says which version it is, and has its settings schema; and that
+# Guile is there too.
+#
+#   build-aux/test-image IMAGE [VERSION]
+#
+# With VERSION, such as 0.2.1, Guidance in the image must say that it
+# is that version.  Exits nonzero if a check fails.
+
+set -eu
+
+if [ $# -lt 1 ] || [ $# -gt 2 ]; then
+    echo "usage: $0 IMAGE [VERSION]" >&2
+    exit 2
+fi
+image=$1
+version=${2:-}
+
+echo "Testing $image"
+docker run --rm -i -e WANTED="$version" "$image" sh <<'IN_IMAGE'
+set -eu
+command -v guidance
+said=$(guidance --version)
+echo "$said"
+if [ -n "$WANTED" ]; then
+    echo "$said" | grep -Fqx "guidance $WANTED" || {
+        echo "FAIL: this is not version $WANTED" >&2
+        exit 1
+    }
+fi
+guile --version | head -n 1
+gsettings list-schemas | grep -Fx com.lonelycactus.Guidance
+IN_IMAGE
+echo "PASS: $image"
