@@ -52,12 +52,6 @@ enum
   N_SIGNALS
 };
 
-typedef struct _GdnBacktraceViewAndListItem
-{
-  GdnBacktraceView *view;
-  GtkListItem *     item;
-} GdnBacktraceViewAndListItem;
-
 typedef struct
 {
   GdnBacktraceView *view;
@@ -149,10 +143,6 @@ static void info_unbind (GtkListItemFactory *factory,
                          GtkListItem *       list_item,
                          gpointer            user_data);
 
-static GdnBacktraceViewAndListItem *create_pair (GdnBacktraceView *view,
-                                                 GtkListItem *     item);
-static void free_pair (GdnBacktraceViewAndListItem *bvli);
-static void free_pair_closure_notify (gpointer data, GClosure *closure);
 static void show_bindings (GdnBacktraceView *self, GdnFrameInfo *info);
 static gboolean apply_backtrace_update (gpointer user_data);
 static void     backtrace_update_free (gpointer user_data);
@@ -232,38 +222,53 @@ gdn_backtrace_view_init (GdnBacktraceView *self)
 // SIGNAL HANDLERS
 ////////////////////////////////////////////////////////////////
 
-/* This GtkButton::clicked handler updates GdnBacktraceView.bindings
- * based on which of the frame info entries was selected */
+/* A row's two buttons are told of their view and their list item
+ * without a reference to either.  Both outlive the button: it is the
+ * child of the item, which belongs to the view.  A reference would go
+ * round in a circle, button to item to button, and neither could ever
+ * be freed. */
 static void
-frame_button_clicked (G_GNUC_UNUSED GtkButton *button, gpointer user_data)
+connect_row_button (GtkButton *       button,
+                    GCallback         handler,
+                    GdnBacktraceView *view,
+                    GtkListItem *     list_item)
 {
-  GdnBacktraceViewAndListItem *bvli = user_data;
-  GdnBacktraceView *           self = bvli->view;
-  g_assert_cmpuint (G_OBJECT_TYPE (self), ==, GDN_TYPE_BACKTRACE_VIEW);
-  GdnFrameInfo *info = gtk_list_item_get_item (bvli->item);
-  g_assert_cmpuint (G_OBJECT_TYPE (info), ==, GDN_FRAME_INFO_TYPE);
-  show_bindings (self, info);
-  g_signal_emit (self, signals[SELECT_FRAME], 0,
-                 (int) gtk_list_item_get_position (bvli->item));
+  g_object_set_data (G_OBJECT (button), "view", view);
+  g_signal_connect (button, "clicked", handler, list_item);
 }
 
-/* This GtkButton::clicked handler */
+/* The frame's button shows its variables, and makes it the frame in
+ * which expressions are evaluated. */
 static void
-location_button_clicked (G_GNUC_UNUSED GtkButton *button, gpointer user_data)
+frame_button_clicked (GtkButton *button, gpointer user_data)
 {
-  GdnBacktraceViewAndListItem *bvli = user_data;
-  GdnFrameInfo *               info = gtk_list_item_get_item (bvli->item);
+  GtkListItem *     list_item = user_data;
+  GdnBacktraceView *self = g_object_get_data (G_OBJECT (button), "view");
+  GdnFrameInfo *    info = gtk_list_item_get_item (list_item);
 
-  const char *filename = gdn_frame_info_get_filename (info);
+  if (info == NULL)
+    return;
+  show_bindings (self, info);
+  g_signal_emit (self, signals[SELECT_FRAME], 0,
+                 (int) gtk_list_item_get_position (list_item));
+}
 
+/* The location's button shows it on the Source page. */
+static void
+location_button_clicked (GtkButton *button, gpointer user_data)
+{
+  GtkListItem *     list_item = user_data;
+  GdnBacktraceView *self = g_object_get_data (G_OBJECT (button), "view");
+  GdnFrameInfo *    info = gtk_list_item_get_item (list_item);
+  const char *      filename;
+
+  if (info == NULL)
+    return;
+  filename = gdn_frame_info_get_filename (info);
   if (filename != NULL)
-    {
-      int line = gdn_frame_info_get_line (info);
-      int col = gdn_frame_info_get_column (info);
-      /* G_TYPE_STRING signal arguments are copied by the signal
-       * system, so there is nothing to free here. */
-      g_signal_emit (bvli->view, signals[LOCATION], 0, filename, line, col);
-    }
+    g_signal_emit (self, signals[LOCATION], 0, filename,
+                   gdn_frame_info_get_line (info),
+                   gdn_frame_info_get_column (info));
 }
 
 static void
@@ -282,11 +287,8 @@ frame_setup (G_GNUC_UNUSED GtkListItemFactory *factory,
   gtk_label_set_width_chars (label, 16);
   gtk_list_item_set_child (list_item, GTK_WIDGET (button));
 
-  GdnBacktraceViewAndListItem *bvli;
-  bvli = create_pair (user_data, list_item);
-  g_signal_connect_data (G_OBJECT (button), "clicked",
-                         G_CALLBACK (frame_button_clicked), bvli,
-                         free_pair_closure_notify, 0);
+  connect_row_button (button, G_CALLBACK (frame_button_clicked), user_data,
+                      list_item);
 }
 
 static void
@@ -337,11 +339,8 @@ location_setup (G_GNUC_UNUSED GtkListItemFactory *factory,
   gtk_label_set_ellipsize (label, PANGO_ELLIPSIZE_START);
   gtk_list_item_set_child (list_item, GTK_WIDGET (button));
 
-  GdnBacktraceViewAndListItem *bvli;
-  bvli = create_pair (user_data, list_item);
-  g_signal_connect_data (G_OBJECT (button), "clicked",
-                         G_CALLBACK (location_button_clicked), bvli,
-                         free_pair_closure_notify, 0);
+  connect_row_button (button, G_CALLBACK (location_button_clicked), user_data,
+                      list_item);
 }
 
 static void
@@ -685,35 +684,6 @@ backtrace_update_free (gpointer user_data)
   g_object_unref (u->view);
   g_ptr_array_unref (u->frames);
   g_free (u);
-}
-
-static GdnBacktraceViewAndListItem *
-create_pair (GdnBacktraceView *view, GtkListItem *item)
-{
-  GdnBacktraceViewAndListItem *bvli;
-
-  g_assert_cmpuint (G_OBJECT_TYPE (view), ==, GDN_TYPE_BACKTRACE_VIEW);
-  /* Since GTK 4.12, column view cells are a GtkListItem subclass. */
-  g_assert (GTK_IS_LIST_ITEM (item));
-
-  bvli = g_new0 (GdnBacktraceViewAndListItem, 1);
-  bvli->view = g_object_ref (view);
-  bvli->item = g_object_ref (item);
-  return bvli;
-}
-
-static void
-free_pair (GdnBacktraceViewAndListItem *bvli)
-{
-  g_object_unref (bvli->view);
-  g_object_unref (bvli->item);
-  g_free (bvli);
-}
-
-static void
-free_pair_closure_notify (gpointer data, G_GNUC_UNUSED GClosure *closure)
-{
-  free_pair (data);
 }
 
 ////////////////////////////////////////////////////////////////
