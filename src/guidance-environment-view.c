@@ -19,7 +19,6 @@
 #include "guidance-environment-view.h"
 #include "guidance-environment-info.h"
 #include "guidance-xgtk.h"
-#include <glib-unix.h>
 
 struct _GdnEnvironmentView
 {
