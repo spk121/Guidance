@@ -40,10 +40,77 @@ gdn_environment_info_finalize (GObject *object)
   G_OBJECT_CLASS (gdn_environment_info_parent_class)->finalize (object);
 }
 
+/* "key" and "value" are properties so that the cells of the
+ * Environment page can be bound to them in environment-view.ui.  They
+ * are set when a row is made and do not change: an entry whose value
+ * has changed is replaced. */
+enum
+{
+  PROP_0,
+  PROP_KEY,
+  PROP_VALUE,
+  N_PROPS
+};
+
+static GParamSpec *properties[N_PROPS];
+
+static void
+gdn_environment_info_get_property (GObject *   object,
+                                   guint       property_id,
+                                   GValue *    value,
+                                   GParamSpec *pspec)
+{
+  GdnEnvironmentInfo *self = GDN_ENVIRONMENT_INFO (object);
+
+  switch (property_id)
+    {
+    case PROP_KEY:
+      g_value_set_string (value, self->key);
+      break;
+    case PROP_VALUE:
+      g_value_set_string (value, self->value);
+      break;
+    default:
+      G_OBJECT_WARN_INVALID_PROPERTY_ID (object, property_id, pspec);
+    }
+}
+
+static void
+gdn_environment_info_set_property (GObject *     object,
+                                   guint         property_id,
+                                   const GValue *value,
+                                   GParamSpec *  pspec)
+{
+  GdnEnvironmentInfo *self = GDN_ENVIRONMENT_INFO (object);
+
+  switch (property_id)
+    {
+    case PROP_KEY:
+      self->key = g_value_dup_string (value);
+      break;
+    case PROP_VALUE:
+      self->value = g_value_dup_string (value);
+      break;
+    default:
+      G_OBJECT_WARN_INVALID_PROPERTY_ID (object, property_id, pspec);
+    }
+}
+
 static void
 gdn_environment_info_class_init (GdnEnvironmentInfoClass *klass)
 {
-  G_OBJECT_CLASS (klass)->finalize = gdn_environment_info_finalize;
+  GObjectClass *object_class = G_OBJECT_CLASS (klass);
+  GParamFlags   flags = G_PARAM_READWRITE | G_PARAM_CONSTRUCT_ONLY
+                      | G_PARAM_STATIC_STRINGS;
+
+  object_class->finalize = gdn_environment_info_finalize;
+  object_class->get_property = gdn_environment_info_get_property;
+  object_class->set_property = gdn_environment_info_set_property;
+
+  properties[PROP_KEY] = g_param_spec_string ("key", NULL, NULL, NULL, flags);
+  properties[PROP_VALUE] =
+      g_param_spec_string ("value", NULL, NULL, NULL, flags);
+  g_object_class_install_properties (object_class, N_PROPS, properties);
 }
 
 static void
@@ -54,8 +121,8 @@ gdn_environment_info_init (G_GNUC_UNUSED GdnEnvironmentInfo *self)
 GdnEnvironmentInfo *
 gdn_environment_info_new_category (const char *key)
 {
-  GdnEnvironmentInfo *self = g_object_new (GDN_ENVIRONMENT_INFO_TYPE, NULL);
-  self->key = g_strdup (key);
+  GdnEnvironmentInfo *self =
+      g_object_new (GDN_ENVIRONMENT_INFO_TYPE, "key", key, NULL);
   self->children = g_list_store_new (GDN_ENVIRONMENT_INFO_TYPE);
   return self;
 }
@@ -63,10 +130,8 @@ gdn_environment_info_new_category (const char *key)
 GdnEnvironmentInfo *
 gdn_environment_info_new_entry (const char *key, const char *value)
 {
-  GdnEnvironmentInfo *self = g_object_new (GDN_ENVIRONMENT_INFO_TYPE, NULL);
-  self->key = g_strdup (key);
-  self->value = g_strdup (value);
-  return self;
+  return g_object_new (GDN_ENVIRONMENT_INFO_TYPE, "key", key, "value", value,
+                       NULL);
 }
 
 const char *
