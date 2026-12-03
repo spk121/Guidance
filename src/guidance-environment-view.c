@@ -110,6 +110,7 @@ gdn_environment_view_init (GdnEnvironmentView *self)
   g_signal_connect (key_column_factory, "unbind", G_CALLBACK (key_unbind),
                     self);
   gtk_column_view_column_set_factory (self->key_col, key_column_factory);
+  g_object_unref (key_column_factory);
 
   GtkSignalListItemFactory *value_column_factory;
   value_column_factory =
@@ -122,6 +123,7 @@ gdn_environment_view_init (GdnEnvironmentView *self)
                     self);
   gtk_column_view_column_set_factory (
       self->value_col, GTK_LIST_ITEM_FACTORY (value_column_factory));
+  g_object_unref (value_column_factory);
 }
 
 ////////////////////////////////////////////////////////////////

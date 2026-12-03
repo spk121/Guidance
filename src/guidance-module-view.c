@@ -105,10 +105,10 @@ gdn_module_view_init (GdnModuleView *self)
       G_LIST_MODEL (g_object_ref (self->store)), FALSE, FALSE,
       create_child_model, self, NULL);
 
-  gtk_list_view_set_model (
-      self->list_view,
-      GTK_SELECTION_MODEL (gtk_no_selection_new (
-          G_LIST_MODEL (g_object_ref (self->model)))));
+  GtkNoSelection *selection =
+      gtk_no_selection_new (G_LIST_MODEL (g_object_ref (self->model)));
+  gtk_list_view_set_model (self->list_view, GTK_SELECTION_MODEL (selection));
+  g_object_unref (selection);
 
   factory = gtk_signal_list_item_factory_new ();
   g_signal_connect (factory, "setup", G_CALLBACK (entry_setup), self);

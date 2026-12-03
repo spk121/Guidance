@@ -296,6 +296,8 @@ gdn_application_window_init (GdnApplicationWindow *self)
   gtk_style_context_add_provider_for_display (
       gdk_display_get_default (), GTK_STYLE_PROVIDER (provider),
       GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+  /* The display holds it now. */
+  g_object_unref (provider);
 
   self->lisp = g_object_new (GDN_LISP_TYPE, NULL);
 
@@ -788,6 +790,8 @@ add_simple_action (GdnApplicationWindow *self,
   if (callback != NULL)
     g_signal_connect (action, "activate", callback, self);
   g_action_map_add_action (G_ACTION_MAP (self), G_ACTION (action));
+  /* The map holds it now. */
+  g_object_unref (action);
 }
 
 void

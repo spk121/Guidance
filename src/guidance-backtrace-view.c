@@ -616,9 +616,12 @@ static void
 set_column_view_model (GtkColumnView *view, GListModel *model)
 {
   GtkNoSelection *nosel_model;
+  /* The selection model takes the reference it is given; the view
+   * takes one of its own to the selection model. */
   nosel_model =
       gtk_no_selection_new (G_LIST_MODEL (g_object_ref (G_OBJECT (model))));
   gtk_column_view_set_model (view, GTK_SELECTION_MODEL (nosel_model));
+  g_object_unref (nosel_model);
 }
 
 static void
@@ -634,6 +637,8 @@ add_column_factory (GtkColumnViewColumn *col,
   g_signal_connect (factory, "bind", G_CALLBACK (bind), user_data);
   g_signal_connect (factory, "unbind", G_CALLBACK (unbind), user_data);
   gtk_column_view_column_set_factory (col, GTK_LIST_ITEM_FACTORY (factory));
+  /* The column holds it now. */
+  g_object_unref (factory);
 }
 
 /* GTK THREAD: Replaces the bindings list with those of INFO, or clears

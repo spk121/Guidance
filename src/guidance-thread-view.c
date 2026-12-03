@@ -75,10 +75,11 @@ gdn_thread_view_init (GdnThreadView *self)
   gtk_widget_init_template (GTK_WIDGET (self));
   self->store = g_list_store_new (GDN_THREAD_INFO_TYPE);
 
-  gtk_column_view_set_model (
-      self->column_view,
-      GTK_SELECTION_MODEL (gtk_no_selection_new (
-          G_LIST_MODEL (g_object_ref (self->store)))));
+  GtkNoSelection *selection =
+      gtk_no_selection_new (G_LIST_MODEL (g_object_ref (self->store)));
+  gtk_column_view_set_model (self->column_view,
+                             GTK_SELECTION_MODEL (selection));
+  g_object_unref (selection);
   add_text_column (self->name_col, gdn_thread_info_get_name);
   add_text_column (self->procedure_col, gdn_thread_info_get_procedure);
   add_text_column (self->state_col, gdn_thread_info_get_state);
