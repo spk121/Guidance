@@ -251,7 +251,7 @@ index_bind (G_GNUC_UNUSED GtkListItemFactory *factory,
   char *str;
   str = g_strdup_printf ("%d", index);
   gtk_label_set_text (label, str);
-  free (str);
+  g_free (str);
 }
 
 static void

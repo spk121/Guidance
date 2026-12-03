@@ -87,14 +87,15 @@ static void
 gdn_binding_info_finalize (GObject *object)
 {
   GdnBindingInfo *self = GDN_BINDING_INFO (object);
-  g_free (self->name);
+  /* From scm_to_utf8_string, which uses malloc. */
+  free (self->name);
   self->name = NULL;
   self->argument = FALSE;
-  g_free (self->representation);
+  free (self->representation);
   self->representation = NULL;
-  g_free (self->value);
+  free (self->value);
   self->value = NULL;
-  g_free (self->extra);
+  free (self->extra);
   self->extra = NULL;
 
   /* Don't forget to chain up. */

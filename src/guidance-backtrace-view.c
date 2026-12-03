@@ -707,7 +707,7 @@ free_pair (GdnBacktraceViewAndListItem *bvli)
 {
   g_object_unref (bvli->view);
   g_object_unref (bvli->item);
-  free (bvli);
+  g_free (bvli);
 }
 
 static void
