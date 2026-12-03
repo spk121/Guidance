@@ -2360,9 +2360,13 @@ nothing answers:
       the result is shown as such and the REPL goes on; the frame
       keeps its call and its other variables; the peek is logged and
       `_pk_` returns the value.
-- [ ] **`--use-srfi=9999`.**  "Guile has exited.  Key: misc-error
+- [x] **`--use-srfi=9999`.**  "Guile has exited.  Key: misc-error
       Args: (#f "no code for module ~S" ((srfi srfi-9999)) #f)".
       `gdn-top-repl` applies the command line outside every handler.
+
+      Fixed: each SRFI is used on its own, and one that cannot be is
+      reported: "guidance: there is no SRFI 9999 to use". The REPL
+      starts, with the others in use.
 - [ ] **A request or an input of the wrong shape.**  The request
       `(set-program 42)` is stored and ends the REPL at the next
       prompt, in `basename`; the input `(eval 42)` ends it in

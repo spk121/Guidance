@@ -1966,6 +1966,13 @@ seconds the step took, or #f if it was stopped."
 cannot be printed"))
   (check "the REPL goes on" (output-contains? "→ alive")))
 
+(define-test "misuse: --use-srfi with a number that no SRFI has"
+  (run-repl (list '(eval "(xcons 1 2)")
+                  '(quit 0))
+            "--use-srfi=9999,1")
+  (check "says so" (output-contains? "guidance: there is no SRFI 9999"))
+  (check "the others are used" (output-contains? "→ (2 . 1)")))
+
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 (format #t "~%~a known failure~:p, not counted~%" *known-failures*)
