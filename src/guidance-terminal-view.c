@@ -305,8 +305,11 @@ activate_terminal_entry (GtkEntry *entry, gpointer user_data)
     }
   else
     {
-      write_to_program (self, text, strlen (text));
-      write_to_program (self, "\n", 1);
+      /* The line and its newline as one: if the input has to be
+       * dropped, neither is sent, and not the newline alone. */
+      char *line = g_strconcat (text, "\n", NULL);
+      write_to_program (self, line, strlen (line));
+      g_free (line);
     }
 
   if (self->echo_mode)
@@ -413,12 +416,12 @@ send_end_of_file (GdnTerminalView *self)
       gtk_entry_buffer_get_text (gtk_entry_get_buffer (self->input_entry));
   size_t len = strlen (text);
 
-  if (len > 0)
-    {
-      write_to_program (self, text, len);
-      write_to_program (self, "\n", 1);
-    }
-  write_to_program (self, "\004", 1);
+  /* All of it as one, so that it is sent whole or not at all: an
+   * end-of-file without the text before it would be a different
+   * input. */
+  char *all = g_strconcat (text, len > 0 ? "\n" : "", "\004", NULL);
+  write_to_program (self, all, strlen (all));
+  g_free (all);
 
   if (self->echo_mode)
     {
