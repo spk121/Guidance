@@ -588,6 +588,10 @@ If PROC is the value of a binding with its own name, as a procedure
 made with `define' is, the trap is for the binding.  So it goes on
 working when the program is run again, which defines the procedure
 again.  Otherwise it is Guile's trap, for PROC itself."
+  (unless (procedure? proc)
+    (scm-error 'wrong-type-arg "add-trap-at-procedure-call!"
+               "Wrong type argument in position 1: ~S"
+               (list proc) (list proc)))
   (call-with-values (lambda () (gdn-procedure-binding proc (current-module)))
     (lambda (variable name)
       (if variable
@@ -861,7 +865,11 @@ deserves; the error is just reported."
   (and (*expression?*)
        (let ((frames (remove (lambda (frame)
                                (or (guile-internal-frame? frame)
-                                   (guidance-frame? frame)))
+                                   (guidance-frame? frame)
+                                   ;; A primitive, written in C: the
+                                   ;; one that raised the error, when
+                                   ;; it was given a wrong argument.
+                                   (not (frame-source frame))))
                              (gdn-error-frames %stack-tag))))
          (cond
           ((null? frames) #t)

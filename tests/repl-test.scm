@@ -2063,6 +2063,22 @@ sends INPUT."
 
 (define (this-frame) (stack-ref (make-stack #t) 0))
 
+(define-test "misuse: a wrong argument to a procedure of Guidance, at the prompt"
+  (run-repl (list '(eval "(add-trap-at-procedure-call! 42)")
+                  '(eval "(gdn-get-backtrace 43)")
+                  '(eval "(gdn-trap-at-line 44 1 car)")
+                  '(eval "(_break_ 45)")
+                  '(eval "'alive")
+                  '(quit 0)))
+  (check "each is reported"
+         (output-order? "add-trap-at-procedure-call!: Wrong type argument in position 1: 42"
+                        "gdn-get-backtrace: Wrong type argument in position 1: 43"
+                        "gdn-trap-at-line: Wrong type argument in position 1: 44"
+                        "Wrong number of arguments"))
+  (check "as a slip, not in error mode" (not (memq 'error (modes))))
+  (check "no trap was made" (null? (list-traps)))
+  (check "the REPL goes on" (output-contains? "→ alive")))
+
 (define-test "misuse: gdn-get-backtrace"
   (check "#f is no frames" (equal? (gdn-get-backtrace #f) #()))
   (check "and so is the empty list" (equal? (gdn-get-backtrace '()) #()))

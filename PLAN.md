@@ -2403,11 +2403,18 @@ What goes wrong and is survived:
 
       Fixed: it is an error, "Guidance's REPL is already running", at
       the prompt and in a thread of the program.
-- [ ] **A wrong argument to one of Guidance's procedures is not a
+- [x] **A wrong argument to one of Guidance's procedures is not a
       slip.**  `(add-trap-at-procedure-call! 42)` at the prompt
       enters error mode, with nothing on the stack to look at.  The
       frame that defeats `slip-of-the-operator?` is that of the
       primitive that failed, which has no source.
+
+      Fixed: a frame with no source, which is a primitive's, is not
+      counted when deciding whether an error is a slip; and
+      `add-trap-at-procedure-call!` checks its argument itself.  Seen:
+      wrong arguments to it, to `gdn-get-backtrace`, to
+      `gdn-trap-at-line` and to `_break_` are each reported in one line,
+      and the prompt returns.
 - [x] **`gdn-get-backtrace` takes anything.**  `'(1 2)` gives two
       entries of nothing, `"(λ)"` and `"(top level)"`; an improper
       list fails in `map`; a vector or 42 gives `#()`.
