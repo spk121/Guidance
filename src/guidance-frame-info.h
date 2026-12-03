@@ -28,6 +28,7 @@ G_DECLARE_FINAL_TYPE (GdnFrameInfo, gdn_frame_info, GDN, FRAME_INFO, GObject)
 
 /* Returns a new array of GdnFrameInfo built from the vector returned
  * by gdn-get-backtrace.  Safe to call from any Guile thread. */
+gboolean   gdn_frame_info_array_scm_p (SCM frames);
 GPtrArray *gdn_frame_info_array_new_from_scm (SCM frames);
 const char *gdn_frame_info_get_name (GdnFrameInfo *self);
 const char *gdn_frame_info_get_filename (GdnFrameInfo *self);

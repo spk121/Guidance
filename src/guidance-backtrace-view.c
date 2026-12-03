@@ -52,12 +52,6 @@ enum
   N_SIGNALS
 };
 
-typedef struct _GdnBacktraceViewAndListItem
-{
-  GdnBacktraceView *view;
-  GtkListItem *     item;
-} GdnBacktraceViewAndListItem;
-
 typedef struct
 {
   GdnBacktraceView *view;
@@ -149,10 +143,6 @@ static void info_unbind (GtkListItemFactory *factory,
                          GtkListItem *       list_item,
                          gpointer            user_data);
 
-static GdnBacktraceViewAndListItem *create_pair (GdnBacktraceView *view,
-                                                 GtkListItem *     item);
-static void free_pair (GdnBacktraceViewAndListItem *bvli);
-static void free_pair_closure_notify (gpointer data, GClosure *closure);
 static void show_bindings (GdnBacktraceView *self, GdnFrameInfo *info);
 static gboolean apply_backtrace_update (gpointer user_data);
 static void     backtrace_update_free (gpointer user_data);
@@ -161,10 +151,33 @@ static void     backtrace_update_free (gpointer user_data);
 // INITIALIZATION
 ////////////////////////////////////////////////////////////////
 
+/* The lists are kept until the object is finalized, not let go of
+ * here: the REPL thread reads them, to hand them new rows, and may do
+ * so after the window has closed. */
+static void
+gdn_backtrace_view_dispose (GObject *object)
+{
+  gtk_widget_dispose_template (GTK_WIDGET (object), GDN_TYPE_BACKTRACE_VIEW);
+  G_OBJECT_CLASS (gdn_backtrace_view_parent_class)->dispose (object);
+}
+
+static void
+gdn_backtrace_view_finalize (GObject *object)
+{
+  GdnBacktraceView *self = GDN_BACKTRACE_VIEW (object);
+
+  g_clear_object (&self->frames);
+  g_clear_object (&self->bindings);
+  G_OBJECT_CLASS (gdn_backtrace_view_parent_class)->finalize (object);
+}
+
 static void
 gdn_backtrace_view_class_init (GdnBacktraceViewClass *klass)
 {
   GtkWidgetClass *widget_class = GTK_WIDGET_CLASS (klass);
+
+  G_OBJECT_CLASS (klass)->dispose = gdn_backtrace_view_dispose;
+  G_OBJECT_CLASS (klass)->finalize = gdn_backtrace_view_finalize;
   gtk_widget_class_set_template_from_resource (
       widget_class, "/com/lonelycactus/Guidance/gtk/backtrace-view.ui");
 
@@ -232,38 +245,53 @@ gdn_backtrace_view_init (GdnBacktraceView *self)
 // SIGNAL HANDLERS
 ////////////////////////////////////////////////////////////////
 
-/* This GtkButton::clicked handler updates GdnBacktraceView.bindings
- * based on which of the frame info entries was selected */
+/* A row's two buttons are told of their view and their list item
+ * without a reference to either.  Both outlive the button: it is the
+ * child of the item, which belongs to the view.  A reference would go
+ * round in a circle, button to item to button, and neither could ever
+ * be freed. */
 static void
-frame_button_clicked (G_GNUC_UNUSED GtkButton *button, gpointer user_data)
+connect_row_button (GtkButton *       button,
+                    GCallback         handler,
+                    GdnBacktraceView *view,
+                    GtkListItem *     list_item)
 {
-  GdnBacktraceViewAndListItem *bvli = user_data;
-  GdnBacktraceView *           self = bvli->view;
-  g_assert_cmpuint (G_OBJECT_TYPE (self), ==, GDN_TYPE_BACKTRACE_VIEW);
-  GdnFrameInfo *info = gtk_list_item_get_item (bvli->item);
-  g_assert_cmpuint (G_OBJECT_TYPE (info), ==, GDN_FRAME_INFO_TYPE);
-  show_bindings (self, info);
-  g_signal_emit (self, signals[SELECT_FRAME], 0,
-                 (int) gtk_list_item_get_position (bvli->item));
+  g_object_set_data (G_OBJECT (button), "view", view);
+  g_signal_connect (button, "clicked", handler, list_item);
 }
 
-/* This GtkButton::clicked handler */
+/* The frame's button shows its variables, and makes it the frame in
+ * which expressions are evaluated. */
 static void
-location_button_clicked (G_GNUC_UNUSED GtkButton *button, gpointer user_data)
+frame_button_clicked (GtkButton *button, gpointer user_data)
 {
-  GdnBacktraceViewAndListItem *bvli = user_data;
-  GdnFrameInfo *               info = gtk_list_item_get_item (bvli->item);
+  GtkListItem *     list_item = user_data;
+  GdnBacktraceView *self = g_object_get_data (G_OBJECT (button), "view");
+  GdnFrameInfo *    info = gtk_list_item_get_item (list_item);
 
-  const char *filename = gdn_frame_info_get_filename (info);
+  if (info == NULL)
+    return;
+  show_bindings (self, info);
+  g_signal_emit (self, signals[SELECT_FRAME], 0,
+                 (int) gtk_list_item_get_position (list_item));
+}
 
+/* The location's button shows it on the Source page. */
+static void
+location_button_clicked (GtkButton *button, gpointer user_data)
+{
+  GtkListItem *     list_item = user_data;
+  GdnBacktraceView *self = g_object_get_data (G_OBJECT (button), "view");
+  GdnFrameInfo *    info = gtk_list_item_get_item (list_item);
+  const char *      filename;
+
+  if (info == NULL)
+    return;
+  filename = gdn_frame_info_get_filename (info);
   if (filename != NULL)
-    {
-      int line = gdn_frame_info_get_line (info);
-      int col = gdn_frame_info_get_column (info);
-      /* G_TYPE_STRING signal arguments are copied by the signal
-       * system, so there is nothing to free here. */
-      g_signal_emit (bvli->view, signals[LOCATION], 0, filename, line, col);
-    }
+    g_signal_emit (self, signals[LOCATION], 0, filename,
+                   gdn_frame_info_get_line (info),
+                   gdn_frame_info_get_column (info));
 }
 
 static void
@@ -280,13 +308,11 @@ frame_setup (G_GNUC_UNUSED GtkListItemFactory *factory,
   label = GTK_LABEL (gtk_button_get_child (button));
   gtk_label_set_xalign (label, 0);
   gtk_label_set_width_chars (label, 16);
+  gtk_label_set_ellipsize (label, PANGO_ELLIPSIZE_END);
   gtk_list_item_set_child (list_item, GTK_WIDGET (button));
 
-  GdnBacktraceViewAndListItem *bvli;
-  bvli = create_pair (user_data, list_item);
-  g_signal_connect_data (G_OBJECT (button), "clicked",
-                         G_CALLBACK (frame_button_clicked), bvli,
-                         free_pair_closure_notify, 0);
+  connect_row_button (button, G_CALLBACK (frame_button_clicked), user_data,
+                      list_item);
 }
 
 static void
@@ -304,8 +330,6 @@ frame_bind (G_GNUC_UNUSED GtkListItemFactory *factory,
   obj = gtk_list_item_get_item (list_item);
   info = GDN_FRAME_INFO (obj);
   gtk_label_set_text (label, gdn_frame_info_get_name (info));
-  if (label)
-    gtk_label_set_ellipsize (label, PANGO_ELLIPSIZE_END);
 }
 
 static void
@@ -337,11 +361,8 @@ location_setup (G_GNUC_UNUSED GtkListItemFactory *factory,
   gtk_label_set_ellipsize (label, PANGO_ELLIPSIZE_START);
   gtk_list_item_set_child (list_item, GTK_WIDGET (button));
 
-  GdnBacktraceViewAndListItem *bvli;
-  bvli = create_pair (user_data, list_item);
-  g_signal_connect_data (G_OBJECT (button), "clicked",
-                         G_CALLBACK (location_button_clicked), bvli,
-                         free_pair_closure_notify, 0);
+  connect_row_button (button, G_CALLBACK (location_button_clicked), user_data,
+                      list_item);
 }
 
 static void
@@ -358,27 +379,26 @@ location_bind (G_GNUC_UNUSED GtkListItemFactory *factory,
   button = GTK_BUTTON (gtk_list_item_get_child (list_item));
   label = GTK_LABEL (gtk_button_get_child (button));
   obj = gtk_list_item_get_item (list_item);
-  if (G_IS_OBJECT (label) && G_OBJECT_TYPE (label) == GTK_TYPE_LABEL)
-    {
+  info = GDN_FRAME_INFO (obj);
+  const char *filename = gdn_frame_info_get_filename (info);
+  gboolean    known = filename != NULL && *filename != '\0';
 
-      info = GDN_FRAME_INFO (obj);
-      const char *filename = gdn_frame_info_get_filename (info);
-      if (filename != NULL && *filename != '\0')
-        {
-          char *base = g_path_get_basename (filename);
-          location = g_strdup_printf ("%s:%d", base,
-                                      gdn_frame_info_get_line (info));
-          gtk_label_set_text (label, location);
-          gtk_widget_set_tooltip_text (GTK_WIDGET (label), filename);
-          g_free (location);
-          g_free (base);
-        }
-      else
-        {
-          gtk_label_set_text (label, "N/A");
-          gtk_widget_set_sensitive (GTK_WIDGET (button), FALSE);
-        }
+  if (known)
+    {
+      char *base = g_path_get_basename (filename);
+      location = g_strdup_printf ("%s:%d", base,
+                                  gdn_frame_info_get_line (info));
+      gtk_label_set_text (label, location);
+      g_free (location);
+      g_free (base);
     }
+  else
+    gtk_label_set_text (label, "N/A");
+  /* Both ways, every time: GTK uses a row again for another frame, and
+   * a button once disabled for a frame without a file stayed so, with
+   * the last frame's tooltip. */
+  gtk_widget_set_tooltip_text (GTK_WIDGET (label), known ? filename : NULL);
+  gtk_widget_set_sensitive (GTK_WIDGET (button), known);
 }
 
 static void
@@ -617,9 +637,12 @@ static void
 set_column_view_model (GtkColumnView *view, GListModel *model)
 {
   GtkNoSelection *nosel_model;
+  /* The selection model takes the reference it is given; the view
+   * takes one of its own to the selection model. */
   nosel_model =
       gtk_no_selection_new (G_LIST_MODEL (g_object_ref (G_OBJECT (model))));
   gtk_column_view_set_model (view, GTK_SELECTION_MODEL (nosel_model));
+  g_object_unref (nosel_model);
 }
 
 static void
@@ -635,6 +658,8 @@ add_column_factory (GtkColumnViewColumn *col,
   g_signal_connect (factory, "bind", G_CALLBACK (bind), user_data);
   g_signal_connect (factory, "unbind", G_CALLBACK (unbind), user_data);
   gtk_column_view_column_set_factory (col, GTK_LIST_ITEM_FACTORY (factory));
+  /* The column holds it now. */
+  g_object_unref (factory);
 }
 
 /* GTK THREAD: Replaces the bindings list with those of INFO, or clears
@@ -687,35 +712,6 @@ backtrace_update_free (gpointer user_data)
   g_free (u);
 }
 
-static GdnBacktraceViewAndListItem *
-create_pair (GdnBacktraceView *view, GtkListItem *item)
-{
-  GdnBacktraceViewAndListItem *bvli;
-
-  g_assert_cmpuint (G_OBJECT_TYPE (view), ==, GDN_TYPE_BACKTRACE_VIEW);
-  /* Since GTK 4.12, column view cells are a GtkListItem subclass. */
-  g_assert (GTK_IS_LIST_ITEM (item));
-
-  bvli = g_new0 (GdnBacktraceViewAndListItem, 1);
-  bvli->view = g_object_ref (view);
-  bvli->item = g_object_ref (item);
-  return bvli;
-}
-
-static void
-free_pair (GdnBacktraceViewAndListItem *bvli)
-{
-  g_object_unref (bvli->view);
-  g_object_unref (bvli->item);
-  free (bvli);
-}
-
-static void
-free_pair_closure_notify (gpointer data, G_GNUC_UNUSED GClosure *closure)
-{
-  free_pair (data);
-}
-
 ////////////////////////////////////////////////////////////////
 // GUILE API
 ////////////////////////////////////////////////////////////////
@@ -724,7 +720,8 @@ SCM
 gdn_backtrace_view_to_scm (GdnBacktraceView *self)
 {
   g_assert_cmpuint (G_OBJECT_TYPE (self), ==, GDN_TYPE_BACKTRACE_VIEW);
-  return scm_make_foreign_object_1 (scm_backtrace_view_type, self);
+  /* A reference that is never given up; see guidance-xgtk.h. */
+  return scm_make_foreign_object_1 (scm_backtrace_view_type, g_object_ref (self));
 }
 
 static SCM
@@ -735,21 +732,15 @@ scm_update_backtrace_x (SCM s_self, SCM s_frames, SCM s_top_frame)
     s_top_frame = SCM_BOOL_F;
   /* S_FRAMES is a list of frames, innermost first, or #f. */
   SCM frames = scm_call_2 (get_backtrace_func, s_frames, s_top_frame);
-#ifndef G_DISABLE_ASSERT
-  g_assert (scm_is_vector (frames));
-  for (size_t i = 0; i < scm_c_vector_length (frames); i++)
-    {
-      SCM entry = scm_c_vector_ref (frames, i);
-      g_assert (scm_is_vector (entry));
-      g_assert_cmpint (scm_c_vector_length (entry), ==, 6);
-      g_assert (scm_is_string (scm_c_vector_ref (entry, 0)));
-      g_assert (scm_is_string (scm_c_vector_ref (entry, 1)));
-      g_assert (scm_is_integer (scm_c_vector_ref (entry, 2)));
-      g_assert (scm_is_integer (scm_c_vector_ref (entry, 3)));
-      g_assert (scm_is_integer (scm_c_vector_ref (entry, 4)));
-      g_assert (scm_is_vector (scm_c_vector_ref (entry, 5)));
-    }
-#endif
+
+  /* A backtrace of the wrong shape is a fault in (gdn lib).  It is
+   * reported as a Scheme error, which the REPL shows in the Terminal,
+   * rather than by stopping Guidance; and it is found before anything
+   * is allocated, so that the error leaves nothing behind. */
+  if (!gdn_frame_info_array_scm_p (frames))
+    scm_misc_error ("gdn-update-backtrace!",
+                    "the backtrace is not of the expected shape: ~S",
+                    scm_list_1 (frames));
 
   /* This is called from the Guile thread.  Build the GObjects here,
    * where reading the SCM data is natural, then hand them to the GTK

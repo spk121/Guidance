@@ -18,7 +18,6 @@
 
 #pragma once
 #include <gtk/gtk.h>
-#include <libguile.h>
 
 G_BEGIN_DECLS
 
@@ -26,21 +25,26 @@ G_BEGIN_DECLS
 G_DECLARE_FINAL_TYPE (
     GdnEnvironmentInfo, gdn_environment_info, GDN, ENVIRONMENT_INFO, GObject)
 
-struct _GdnEnvironmentInfo
-{
-  GObject parent;
+/* One row of the Environment page: a category, such as "memory", with
+ * the entries under it; or an entry, with its value. */
 
-  char *  key;
-  char *  value;
-  GSList *list;
-};
-
-GdnEnvironmentInfo *gdn_environment_info_new_from_scm (SCM info);
+GdnEnvironmentInfo *gdn_environment_info_new_category (const char *key);
+GdnEnvironmentInfo *gdn_environment_info_new_entry (const char *key,
+                                                    const char *value);
 
 const char *gdn_environment_info_get_key (GdnEnvironmentInfo *info);
 const char *gdn_environment_info_get_value (GdnEnvironmentInfo *info);
-GListStore *gdn_environment_info_get_child_model (GdnEnvironmentInfo *info);
-gboolean    gdn_environment_info_equal (gconstpointer a, gconstpointer b);
-gint        gdn_environment_info_compare (gconstpointer a, gconstpointer b);
+
+/* The entries of a category, or NULL for an entry. */
+GListStore *gdn_environment_info_get_children (GdnEnvironmentInfo *info);
+
+/* True if A and B have the same key and the same value. */
+gboolean gdn_environment_info_same (GdnEnvironmentInfo *a,
+                                    GdnEnvironmentInfo *b);
+
+/* Orders by key; a GCompareDataFunc. */
+gint gdn_environment_info_compare (gconstpointer a,
+                                   gconstpointer b,
+                                   gpointer      user_data);
 
 G_END_DECLS

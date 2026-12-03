@@ -34,6 +34,7 @@ const char *gdn_binding_info_get_extra (GdnBindingInfo *self);
 
 /* Returns a new array of GdnBindingInfo built from a vector of binding
  * vectors, as produced by gdn-get-backtrace. */
+gboolean   gdn_binding_info_array_scm_p (SCM all_bindings);
 GPtrArray *gdn_binding_info_array_new_from_scm (SCM all_bindings);
 
 G_END_DECLS

@@ -38,6 +38,11 @@ struct _GdnTerminalView
   guint          input_source;
   guint          prompt_source;
   int            output_fd;
+  /* Input for the program that it has not yet taken, and the source
+   * that sends it when it can be; see write_to_program. */
+  GByteArray *   output_pending;
+  guint          output_source;
+  gboolean       output_dropped;
   int            input_fd; /* The program's output and error output */
   /* Bytes read from each stream that end part-way through a UTF-8
    * character, kept until the rest arrives. */
@@ -106,10 +111,44 @@ enum
 
 static unsigned signals[N_SIGNALS];
 
+/* The sources that would call back with this widget are removed, so
+ * that none runs once its text view and entry are gone. */
+static void
+gdn_terminal_view_dispose (GObject *object)
+{
+  GdnTerminalView *self = GDN_TERMINAL_VIEW (object);
+
+  g_clear_handle_id (&self->input_source, g_source_remove);
+  g_clear_handle_id (&self->prompt_source, g_source_remove);
+  g_clear_handle_id (&self->output_source, g_source_remove);
+  g_clear_handle_id (&self->scroll_source, g_source_remove);
+  gtk_widget_dispose_template (GTK_WIDGET (self), GDN_TYPE_TERMINAL_VIEW);
+  G_OBJECT_CLASS (gdn_terminal_view_parent_class)->dispose (object);
+}
+
+static void
+gdn_terminal_view_finalize (GObject *object)
+{
+  GdnTerminalView *self = GDN_TERMINAL_VIEW (object);
+
+  g_list_free_full (self->history, g_free);
+  g_free (self->history_draft);
+  g_clear_object (&self->history_menu);
+  g_byte_array_unref (self->output_pending);
+  g_byte_array_unref (self->input_pending);
+  g_byte_array_unref (self->prompt_pending);
+  g_string_free (self->escape_partial, TRUE);
+  g_string_free (self->prompt_partial, TRUE);
+  G_OBJECT_CLASS (gdn_terminal_view_parent_class)->finalize (object);
+}
+
 static void
 gdn_terminal_view_class_init (GdnTerminalViewClass *klass)
 {
   GtkWidgetClass *widget_class = GTK_WIDGET_CLASS (klass);
+
+  G_OBJECT_CLASS (klass)->dispose = gdn_terminal_view_dispose;
+  G_OBJECT_CLASS (klass)->finalize = gdn_terminal_view_finalize;
 
   gtk_widget_class_set_template_from_resource (
       widget_class, "/com/lonelycactus/Guidance/gtk/terminal-view.ui");
@@ -140,6 +179,9 @@ gdn_terminal_view_init (GdnTerminalView *self)
   self->history_draft = NULL;
   self->history_length = 0;
   self->output_fd = STDOUT_FILENO;
+  self->output_pending = g_byte_array_new ();
+  self->output_source = 0;
+  self->output_dropped = FALSE;
   self->input_pending = g_byte_array_new ();
   self->prompt_pending = g_byte_array_new ();
   self->prompt_partial = g_string_new (NULL);
@@ -212,16 +254,11 @@ gdn_terminal_view_connect_ports (GdnTerminalView *self,
    * GTK thread. */
   g_unix_set_fd_nonblocking (input_fd, TRUE, NULL);
   g_unix_set_fd_nonblocking (prompt_fd, TRUE, NULL);
-}
 
-void
-gdn_terminal_view_disconnect_lisp_ports (GdnTerminalView *self)
-{
-  g_source_remove (self->input_source);
-  self->input_source = 0;
-  g_source_remove (self->prompt_source);
-  self->prompt_source = 0;
-  self->output_fd = STDOUT_FILENO;
+  /* Nor may a write wait: a program that is not reading its input
+   * would stop the GTK thread once its terminal was full.  See
+   * write_to_program. */
+  g_unix_set_fd_nonblocking (output_fd, TRUE, NULL);
 }
 
 void
@@ -268,8 +305,11 @@ activate_terminal_entry (GtkEntry *entry, gpointer user_data)
     }
   else
     {
-      write_to_program (self, text, strlen (text));
-      write_to_program (self, "\n", 1);
+      /* The line and its newline as one: if the input has to be
+       * dropped, neither is sent, and not the newline alone. */
+      char *line = g_strconcat (text, "\n", NULL);
+      write_to_program (self, line, strlen (line));
+      g_free (line);
     }
 
   if (self->echo_mode)
@@ -287,24 +327,80 @@ activate_terminal_entry (GtkEntry *entry, gpointer user_data)
   gtk_entry_buffer_set_text (gtk_entry_get_buffer (self->input_entry), "", 0);
 }
 
-/* Writes all of TEXT to the program's standard input. */
-static void
-write_to_program (GdnTerminalView *self, const char *text, size_t len)
+/* The most input kept for a program that is not reading. */
+#define MAX_PENDING_INPUT (1024 * 1024)
+
+/* Writes as much of the pending input as the program's terminal will
+ * take now.  Returns FALSE if the terminal cannot be written to at
+ * all, in which case the pending input is dropped. */
+static gboolean
+send_pending_input (GdnTerminalView *self)
 {
-  while (len > 0)
+  while (self->output_pending->len > 0)
     {
-      ssize_t n = write (self->output_fd, text, len);
+      ssize_t n = write (self->output_fd, self->output_pending->data,
+                         self->output_pending->len);
       if (n < 0)
         {
           if (errno == EINTR)
             continue;
+          if (errno == EAGAIN || errno == EWOULDBLOCK)
+            return TRUE;
           g_critical ("Could not send input to the program: %s",
                       g_strerror (errno));
-          return;
+          g_byte_array_set_size (self->output_pending, 0);
+          return FALSE;
         }
-      text += n;
-      len -= n;
+      g_byte_array_remove_range (self->output_pending, 0, n);
     }
+  return TRUE;
+}
+
+/* The program's terminal can take input again. */
+static gboolean
+output_ready (G_GNUC_UNUSED gint         fd,
+              G_GNUC_UNUSED GIOCondition condition,
+              gpointer                   user_data)
+{
+  GdnTerminalView *self = user_data;
+
+  if (send_pending_input (self) && self->output_pending->len > 0)
+    return G_SOURCE_CONTINUE;
+  self->output_source = 0;
+  return G_SOURCE_REMOVE;
+}
+
+/* Sends TEXT to the program's standard input.
+ *
+ * It never waits.  A terminal holds only so much input that has not
+ * been read, about twenty thousand bytes on Linux; a program that is
+ * busy, or that never reads, leaves it full, and a write that waited
+ * for room would stop the GTK thread, and the window with it.  What the
+ * terminal will not take is kept, in order, and sent when it will.
+ * If even that grows past MAX_PENDING_INPUT, further input is dropped,
+ * and the operator is told, once, until some has been taken. */
+static void
+write_to_program (GdnTerminalView *self, const char *text, size_t len)
+{
+  if (self->output_pending->len + len > MAX_PENDING_INPUT)
+    {
+      if (!self->output_dropped)
+        {
+          self->output_dropped = TRUE;
+          append_text (self,
+                       "[Input was dropped: the program is not reading "
+                       "its input.]\n",
+                       "error");
+        }
+      return;
+    }
+  self->output_dropped = FALSE;
+
+  g_byte_array_append (self->output_pending, (const guint8 *) text, len);
+  if (send_pending_input (self) && self->output_pending->len > 0
+      && self->output_source == 0)
+    self->output_source = g_unix_fd_add (self->output_fd, G_IO_OUT,
+                                         output_ready, self);
 }
 
 /* Ctrl+D, while a program runs: the text in the entry, if any, as a
@@ -320,12 +416,12 @@ send_end_of_file (GdnTerminalView *self)
       gtk_entry_buffer_get_text (gtk_entry_get_buffer (self->input_entry));
   size_t len = strlen (text);
 
-  if (len > 0)
-    {
-      write_to_program (self, text, len);
-      write_to_program (self, "\n", 1);
-    }
-  write_to_program (self, "\004", 1);
+  /* All of it as one, so that it is sent whole or not at all: an
+   * end-of-file without the text before it would be a different
+   * input. */
+  char *all = g_strconcat (text, len > 0 ? "\n" : "", "\004", NULL);
+  write_to_program (self, all, strlen (all));
+  g_free (all);
 
   if (self->echo_mode)
     {
@@ -410,11 +506,18 @@ rebuild_history_menu (GdnTerminalView *self)
   g_menu_remove_all (self->history_menu);
   for (int i = 0; item != NULL && i < MAX_HISTORY_MENU; item = item->next, i++)
     {
-      /* An entry of several lines is shown on one. */
+      /* An entry of several lines is shown on one.  A menu takes an
+       * underscore in a label to mark the key that chooses the item,
+       * and shows the label without it: (_pk_ x) became (pk x).  Two
+       * underscores stand for one. */
       char **    lines = g_strsplit (item->data, "\n", -1);
-      char *     label = g_strjoinv (" ↵ ", lines);
+      char *     joined = g_strjoinv (" ↵ ", lines);
+      char **    pieces = g_strsplit (joined, "_", -1);
+      char *     label = g_strjoinv ("__", pieces);
       GMenuItem *menu_item = g_menu_item_new (label, NULL);
       g_free (label);
+      g_strfreev (pieces);
+      g_free (joined);
       g_strfreev (lines);
       g_menu_item_set_action_and_target (menu_item, "terminal.recall", "s",
                                          (const char *) item->data);
@@ -482,7 +585,11 @@ poll_terminal_text (gint                       fd,
   char *           text = read_text (fd, self->input_pending);
 
   if (text == NULL)
-    return G_SOURCE_REMOVE;
+    {
+      /* The source removes itself; its id is no longer one. */
+      self->input_source = 0;
+      return G_SOURCE_REMOVE;
+    }
   append_program_text (self, text);
   g_free (text);
   return G_SOURCE_CONTINUE;
@@ -506,7 +613,10 @@ poll_terminal_prompt (gint                       fd,
   /* Read from the port */
   buf = read_text (fd, self->prompt_pending);
   if (buf == NULL)
-    return G_SOURCE_REMOVE;
+    {
+      self->prompt_source = 0;
+      return G_SOURCE_REMOVE;
+    }
 
   /* The REPL ends each prompt with a newline.  One read can hold more
    * than one prompt, or part of one: show the last complete one, and
@@ -611,8 +721,8 @@ read_text (int fd, GByteArray *pending)
   guint       old_len = pending->len;
   ssize_t     len;
   const char *data, *end;
-  gsize       valid_len, rest_len;
-  char *      text;
+  gsize       rest_len;
+  GString *   out;
 
   g_byte_array_set_size (pending, old_len + READ_LEN);
   len = read (fd, pending->data + old_len, READ_LEN);
@@ -636,27 +746,29 @@ read_text (int fd, GByteArray *pending)
     if (pending->data[i] == '\0')
       pending->data[i] = 0xff;
 
+  /* Take what is valid.  A byte that is not UTF-8 is replaced, and the
+   * text after it looked at afresh, unless it could be the start of a
+   * character that the read has cut short: that can only be at the
+   * end, and is kept for the next read. */
+  out = g_string_sized_new (pending->len);
   data = (const char *) pending->data;
-  if (g_utf8_validate (data, pending->len, &end))
+  rest_len = pending->len;
+  while (rest_len > 0)
     {
-      text = g_strndup (data, pending->len);
-      g_byte_array_set_size (pending, 0);
-      return text;
-    }
+      gboolean valid = g_utf8_validate (data, rest_len, &end);
 
-  valid_len = end - data;
-  rest_len = pending->len - valid_len;
-  if (g_utf8_get_char_validated (end, rest_len) == (gunichar) -2)
-    {
-      /* The rest is the start of a character.  Keep it. */
-      text = g_strndup (data, valid_len);
-      g_byte_array_remove_range (pending, 0, valid_len);
-      return text;
+      g_string_append_len (out, data, end - data);
+      rest_len -= end - data;
+      data = end;
+      if (valid
+          || g_utf8_get_char_validated (data, rest_len) == (gunichar) -2)
+        break;
+      g_string_append (out, "\357\277\275"); /* U+FFFD */
+      data++;
+      rest_len--;
     }
-
-  text = g_utf8_make_valid (data, pending->len);
-  g_byte_array_set_size (pending, 0);
-  return text;
+  g_byte_array_remove_range (pending, 0, pending->len - rest_len);
+  return g_string_free (out, FALSE);
 }
 
 /* Reads and shows what is waiting on FD now, without waiting for more.

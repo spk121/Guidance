@@ -30,6 +30,10 @@ config_h = configuration_data()
 config_h.set_quoted('PACKAGE_VERSION', meson.project_version())
 config_h.set_quoted('GETTEXT_PACKAGE', 'guidance')
 config_h.set_quoted('LOCALEDIR', join_paths(get_option('prefix'), get_option('localedir')))
+# ptsname_r is in POSIX from 2024, and was GNU's before.
+config_h.set('HAVE_PTSNAME_R',
+             cc.has_function('ptsname_r',
+                             prefix: '#define _GNU_SOURCE\n#include <stdlib.h>'))
 configure_file(
   output: 'guidance-config.h',
   configuration: config_h,

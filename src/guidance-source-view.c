@@ -16,19 +16,26 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+/* For the nanoseconds of a file's time, st_mtim, which is POSIX but
+ * not ISO C. */
+#define _GNU_SOURCE
 #include "guidance-source-view.h"
 #include "guidance-xgtk.h"
 #include "guidance-lisp.h"
+#include <glib/gstdio.h>
 
 struct _GdnSourceView
 {
   GtkBox       parent_instance;
   GtkTextView *source_view;
   GtkLabel *   source_label;
-  GHashTable * contents;
-  GSList *     prefixes;
   char *       rel_path; /* The file as it was named */
   char *       abs_path; /* The file shown, or NULL */
+  /* When the file shown was last changed, and its size, as they were
+   * when it was read; see file_changed. */
+  gint64       mtime_sec;
+  gint64       mtime_nsec;
+  gint64       size;
   GtkTextMark *location_mark;
   GtkWidget *  gutter;      /* Line numbers and breakpoint marks */
   GPtrArray *  breakpoints; /* of SourceBreakpoint */
@@ -61,7 +68,7 @@ G_DEFINE_TYPE (GdnSourceView, gdn_source_view, GTK_TYPE_BOX)
 // DECLARATIONS
 ////////////////////////////////////////////////////////////////
 
-static char *   find_file (GSList *prefixes, const char *rel_path);
+static char *   find_file (char **paths, const char *rel_path);
 static gboolean scroll_onscreen (gpointer user_data);
 static void     source_breakpoint_free (gpointer data);
 static void     gutter_draw (GtkDrawingArea *area,
@@ -78,6 +85,7 @@ static void     gutter_update_width (GdnSourceView *self);
 static void     queue_gutter_draw (GdnSourceView *self);
 static void     toggle_breakpoint_at_line (GdnSourceView *self, int line);
 static void     gdn_source_view_dispose (GObject *object);
+static void     gdn_source_view_finalize (GObject *object);
 
 ////////////////////////////////////////////////////////////////
 // INITIALIZATION
@@ -88,6 +96,7 @@ gdn_source_view_class_init (GdnSourceViewClass *klass)
 {
   GtkWidgetClass *widget_class = GTK_WIDGET_CLASS (klass);
   G_OBJECT_CLASS (klass)->dispose = gdn_source_view_dispose;
+  G_OBJECT_CLASS (klass)->finalize = gdn_source_view_finalize;
   gtk_widget_class_set_template_from_resource (
       widget_class, "/com/lonelycactus/Guidance/gtk/source-view.ui");
 
@@ -125,26 +134,37 @@ adjustment_changed (G_GNUC_UNUSED GtkAdjustment *adjustment,
   queue_gutter_draw (GDN_SOURCE_VIEW (user_data));
 }
 
+/* The breakpoints are kept until the object is finalized.  They were
+ * freed here, and then looked through by what draws the gutter and by
+ * a new list arriving from the REPL thread. */
 static void
 gdn_source_view_dispose (GObject *object)
 {
   GdnSourceView *self = GDN_SOURCE_VIEW (object);
-  g_clear_pointer (&self->breakpoints, g_ptr_array_unref);
+
+  /* The gutter belongs to the text view, and goes with it. */
+  self->gutter = NULL;
+  gtk_widget_dispose_template (GTK_WIDGET (self), GDN_TYPE_SOURCE_VIEW);
   G_OBJECT_CLASS (gdn_source_view_parent_class)->dispose (object);
+}
+
+static void
+gdn_source_view_finalize (GObject *object)
+{
+  GdnSourceView *self = GDN_SOURCE_VIEW (object);
+
+  g_clear_pointer (&self->breakpoints, g_ptr_array_unref);
+  g_free (self->rel_path);
+  g_free (self->abs_path);
+  G_OBJECT_CLASS (gdn_source_view_parent_class)->finalize (object);
 }
 
 static void
 gdn_source_view_init (GdnSourceView *self)
 {
   gtk_widget_init_template (GTK_WIDGET (self));
-  self->contents =
-      g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_free);
   self->rel_path = NULL;
   self->abs_path = NULL;
-
-  char **paths = gdn_lisp_get_paths ();
-  gdn_source_view_set_paths (self, (const char **) paths);
-  g_strfreev (paths);
 
   GtkTextBuffer *buf;
   GtkTextIter    start;
@@ -238,18 +258,106 @@ set_breakpoints (GdnSourceView *self, GPtrArray *breakpoints)
 // METHODS
 ////////////////////////////////////////////////////////////////
 
-void
-gdn_source_view_set_paths (GdnSourceView *self, const char **paths)
+/* Reads when the file PATH was last changed, and its size.  Returns
+ * FALSE if it cannot be read. */
+static gboolean
+file_stamp (const char *path, gint64 *sec, gint64 *nsec, gint64 *size)
 {
-  if (self->prefixes != (GSList *) NULL)
-    g_slist_free_full (self->prefixes, g_free);
-  self->prefixes = (GSList *) NULL;
-  int i = 0;
-  while (paths[i] != NULL)
+  GStatBuf st;
+
+  if (g_stat (path, &st) != 0)
+    return FALSE;
+  *sec = st.st_mtim.tv_sec;
+  *nsec = st.st_mtim.tv_nsec;
+  *size = st.st_size;
+  return TRUE;
+}
+
+/* True if the file shown has changed since it was read, or cannot be
+ * looked at.  A program is edited and run again without Guidance being
+ * left; the page must then show the file as it now is, not as it
+ * was. */
+static gboolean
+file_changed (GdnSourceView *self)
+{
+  gint64 sec, nsec, size;
+
+  return !file_stamp (self->abs_path, &sec, &nsec, &size)
+         || sec != self->mtime_sec || nsec != self->mtime_nsec
+         || size != self->size;
+}
+
+/* The coding that the first two lines of DATA name, in the way of
+ * Emacs that Guile follows, as in ";; -*- coding: latin-1 -*-"; or
+ * NULL.  To be freed. */
+static char *
+declared_coding (const char *data, gsize len)
+{
+  gsize       end = 0;
+  const char *found;
+
+  for (int lines = 0; end < len && lines < 2; end++)
+    if (data[end] == '\n')
+      lines++;
+  found = g_strstr_len (data, end, "coding:");
+  if (found == NULL)
+    return NULL;
+  found += strlen ("coding:");
+  while (found < data + end && (*found == ' ' || *found == '\t'))
+    found++;
+
+  const char *stop = found;
+  while (stop < data + end
+         && (g_ascii_isalnum (*stop) || *stop == '-' || *stop == '_'
+             || *stop == '.'))
+    stop++;
+  return stop > found ? g_strndup (found, stop - found) : NULL;
+}
+
+/* The text of a source file whose LEN bytes are DATA, as UTF-8 that a
+ * text buffer will take, to be freed.  A text buffer refuses anything
+ * else outright, and the page would be empty.  A file that is not
+ * UTF-8 is converted from the coding it declares, if it declares one
+ * that is known; failing that, each byte that is not UTF-8, and each
+ * NUL, is replaced. */
+static char *
+source_text (const char *data, gsize len)
+{
+  char *coding, *text = NULL;
+  gsize text_len = 0;
+
+  if (g_utf8_validate (data, len, NULL))
+    return g_strndup (data, len);
+  coding = declared_coding (data, len);
+  if (coding != NULL)
     {
-      self->prefixes = g_slist_append (self->prefixes, g_strdup (paths[i]));
-      i++;
+      text = g_convert (data, len, "UTF-8", coding, NULL, &text_len, NULL);
+      if (text == NULL)
+        {
+          /* Emacs has names with hyphens that the converter knows
+           * without: latin-1 is LATIN1 to it. */
+          char **parts = g_strsplit_set (coding, "-_", -1);
+          char * plain = g_strjoinv ("", parts);
+          text = g_convert (data, len, "UTF-8", plain, NULL, &text_len,
+                            NULL);
+          g_free (plain);
+          g_strfreev (parts);
+        }
     }
+  g_free (coding);
+  if (text == NULL)
+    return g_utf8_make_valid (data, len);
+
+  /* A conversion keeps a NUL as a NUL, which would cut the text short
+   * where it is.  The whole of what was converted is looked at, by its
+   * length, and each NUL replaced. */
+  if (!g_utf8_validate (text, text_len, NULL))
+    {
+      char *valid = g_utf8_make_valid (text, text_len);
+      g_free (text);
+      text = valid;
+    }
+  return text;
 }
 
 /* Shows LINE (1-based) and COL (0-based) of the file REL_PATH, which
@@ -262,37 +370,61 @@ gdn_source_view_show_location (GdnSourceView *self,
                                int            line,
                                int            col)
 {
-  g_assert (self->contents != NULL);
   GtkTextBuffer *buf = gtk_text_view_get_buffer (self->source_view);
 
   if (rel_path == NULL || *rel_path == '\0')
     return FALSE;
 
-  /* Load up the file unless it is already shown. */
-  if (g_strcmp0 (rel_path, self->rel_path) != 0)
-    {
-      char *abs_path = find_file (self->prefixes, rel_path);
-      char *text;
+  /* Find the file by Guile's load path as it is now: the REPL adds the
+   * directories of -L to it after the window is made, and a program
+   * can add more, so that a name which is relative to it may come to
+   * mean another file. */
+  char **paths = gdn_lisp_get_paths ();
+  char * abs_path = find_file (paths, rel_path);
 
-      if (abs_path == NULL)
-        return FALSE;
-      if (!(text = g_hash_table_lookup (self->contents, abs_path)))
+  g_strfreev (paths);
+  if (abs_path == NULL)
+    return FALSE;
+
+  /* Read the file, unless it is the one shown and has not changed
+   * since. */
+  if (g_strcmp0 (abs_path, self->abs_path) != 0 || file_changed (self))
+    {
+      char * data, *text;
+      gsize  len;
+      gint64 sec = 0, nsec = 0, size = 0;
+
+      /* The time is read before the file: if the file changes between
+       * the two, the next look finds it changed, and reads it again. */
+      file_stamp (abs_path, &sec, &nsec, &size);
+      if (!g_file_get_contents (abs_path, &data, &len, NULL))
         {
-          if (!g_file_get_contents (abs_path, &text, NULL, NULL))
-            {
-              g_free (abs_path);
-              return FALSE;
-            }
-          g_hash_table_insert (self->contents, g_strdup (abs_path), text);
+          g_free (abs_path);
+          return FALSE;
         }
+      text = source_text (data, len);
+      g_free (data);
       gtk_text_buffer_set_text (buf, text, -1);
+      g_free (text);
+
       g_free (self->rel_path);
       self->rel_path = g_strdup (rel_path);
       g_free (self->abs_path);
-      self->abs_path = abs_path;
+      self->abs_path = g_strdup (abs_path);
+      self->mtime_sec = sec;
+      self->mtime_nsec = nsec;
+      self->size = size;
       gtk_label_set_text (self->source_label, abs_path);
       gutter_update_width (self);
+
+      /* For the tests, which cannot see the page. */
+      char *note = g_strdup_printf ("[source %s, %" G_GSIZE_FORMAT
+                                    " bytes]\n",
+                                    abs_path, len);
+      xgtk_transcribe (note);
+      g_free (note);
     }
+  g_free (abs_path);
 
   /* Remove any old highlighting */
   GtkTextIter start, end;
@@ -328,8 +460,7 @@ gdn_source_view_show_location (GdnSourceView *self,
 
   queue_gutter_draw (self);
   /* Scroll once the new text has been laid out. */
-  g_idle_add_full (G_PRIORITY_DEFAULT_IDLE, scroll_onscreen, g_object_ref (self),
-                   g_object_unref);
+  xgtk_invoke_on_main (scroll_onscreen, g_object_ref (self), g_object_unref);
   return TRUE;
 }
 
@@ -525,22 +656,22 @@ gutter_draw (G_GNUC_UNUSED GtkDrawingArea *area,
   g_object_unref (layout);
 }
 
+/* The full name of the file REL_PATH, which may be absolute, relative
+ * to the current directory, or relative to one of the directories
+ * PATHS, a NULL-terminated array; or NULL if there is no such file.
+ * To be freed. */
 static char *
-find_file (GSList *_prefixes, const char *rel_path)
+find_file (char **paths, const char *rel_path)
 {
-  GSList *prefix = _prefixes;
-  char *  abs_path;
-
   if (g_file_test (rel_path, G_FILE_TEST_IS_REGULAR))
     return g_canonicalize_filename (rel_path, NULL);
 
-  while (prefix != NULL)
+  for (char **path = paths; path != NULL && *path != NULL; path++)
     {
-      abs_path = g_build_filename (prefix->data, rel_path, NULL);
+      char *abs_path = g_build_filename (*path, rel_path, NULL);
       if (g_file_test (abs_path, G_FILE_TEST_IS_REGULAR))
         return abs_path;
-
-      prefix = prefix->next;
+      g_free (abs_path);
     }
   return NULL;
 }
@@ -555,7 +686,8 @@ SCM
 gdn_source_view_to_scm (GdnSourceView *self)
 {
   g_assert_cmpuint (G_OBJECT_TYPE (self), ==, GDN_TYPE_SOURCE_VIEW);
-  return scm_make_foreign_object_1 (scm_source_view_type, self);
+  /* A reference that is never given up; see guidance-xgtk.h. */
+  return scm_make_foreign_object_1 (scm_source_view_type, g_object_ref (self));
 }
 
 typedef struct
@@ -590,10 +722,12 @@ scm_source_view_show_location (SCM s_self, SCM s_fname, SCM s_line, SCM s_col)
   scm_assert_foreign_object_type (scm_source_view_type, s_self);
   SCM_ASSERT_TYPE (scm_is_string (s_fname), s_fname, SCM_ARG2,
                    "gdn-source-view-show-location", "string");
-  SCM_ASSERT_TYPE (scm_is_exact_integer (s_line), s_line, SCM_ARG3,
-                   "gdn-source-view-show-location", "integer");
-  SCM_ASSERT_TYPE (scm_is_exact_integer (s_col), s_col, SCM_ARG4,
-                   "gdn-source-view-show-location", "integer");
+  /* Integers that fit an int, so that nothing below can fail once
+   * memory has been allocated. */
+  SCM_ASSERT_TYPE (scm_is_signed_integer (s_line, G_MININT, G_MAXINT), s_line,
+                   SCM_ARG3, "gdn-source-view-show-location", "integer");
+  SCM_ASSERT_TYPE (scm_is_signed_integer (s_col, G_MININT, G_MAXINT), s_col,
+                   SCM_ARG4, "gdn-source-view-show-location", "integer");
 
   /* Called from the Guile thread, so the GTK work is sent to the GTK
    * thread. */
@@ -622,13 +756,15 @@ set_breakpoints_on_main (gpointer data)
 
   /* Find each file as the shown file is found, so that they can be
    * compared. */
+  char **paths = gdn_lisp_get_paths ();
   for (guint i = 0; i < update->breakpoints->len; i++)
     {
       SourceBreakpoint *bp = g_ptr_array_index (update->breakpoints, i);
-      char *            abs_path = find_file (self->prefixes, bp->abs_path);
+      char *            abs_path = find_file (paths, bp->abs_path);
       g_free (bp->abs_path);
       bp->abs_path = abs_path;
     }
+  g_strfreev (paths);
   set_breakpoints (self, g_steal_pointer (&update->breakpoints));
   return G_SOURCE_REMOVE;
 }
@@ -661,8 +797,9 @@ scm_set_source_breakpoints_x (SCM s_self, SCM s_breakpoints)
       SCM index = scm_c_vector_ref (entry, 0);
       SCM file = scm_c_vector_ref (entry, 1);
       SCM line = scm_c_vector_ref (entry, 2);
-      if (!scm_is_exact_integer (index) || !scm_is_string (file)
-          || !scm_is_exact_integer (line))
+      if (!scm_is_signed_integer (index, G_MININT, G_MAXINT)
+          || !scm_is_string (file)
+          || !scm_is_signed_integer (line, G_MININT, G_MAXINT))
         continue;
 
       SourceBreakpoint *bp = g_new0 (SourceBreakpoint, 1);

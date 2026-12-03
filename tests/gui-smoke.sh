@@ -615,6 +615,45 @@ key shift+F5
 wait_for "Stopped."
 stop_app
 
+# The Source page shows a file as it now is.  A program is edited and
+# run again without Guidance being left; the page read each file once
+# and showed that text for good.  The transcript notes each reading of
+# a file, with its size, since the page cannot be seen from here.
+mkdir -p "$WORK/edit"
+printf '%s\n' '(define (double x)' '  (_break_)' '  (* x 2))' \
+       '(display (double 4))' '(newline)' > "$WORK/edit/edited.scm"
+start "$WORK/edit/edited.scm"
+wait_for "edited.scm, 73 bytes]"
+key F5
+wait_for "Break at edited.scm:2"
+key F5
+wait_for "[prompt repl>]" 2
+printf '%s\n' ';; A line more than there was.' '(define (double x)' \
+       '  (_break_)' '  (* x 2))' '(display (double 4))' '(newline)' \
+       > "$WORK/edit/edited.scm"
+key F5
+wait_for "Break at edited.scm:3"
+wait_for "edited.scm, 104 bytes]"
+key F5
+stop_app
+
+# The Source page finds a module under a directory given with -L.  It
+# read Guile's load path once, when the window was made, before -L had
+# been added to it.
+mkdir -p "$WORK/lib/shapes"
+printf '%s\n' '(define-module (shapes area) #:export (scaler))' \
+       '(define (scaler factor)' '  (lambda (x)' \
+       '    ((@ (gdn repl) _break_))' '    (* x factor)))' \
+       > "$WORK/lib/shapes/area.scm"
+printf '%s\n' '(use-modules (shapes area))' '(display ((scaler 3) 4))' \
+       '(newline)' > "$WORK/use-area.scm"
+start -L "$WORK/lib" "$WORK/use-area.scm"
+key F5
+wait_for "Break at area.scm:4"
+wait_for "lib/shapes/area.scm, "
+key F5
+stop_app
+
 ################################################################
 # Known failures: faults that are recorded in PLAN.md and not yet
 # fixed.  Each is a function, run with known_failure, which see.  There

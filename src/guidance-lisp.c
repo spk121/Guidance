@@ -17,6 +17,7 @@
  */
 
 #define _GNU_SOURCE
+#include "guidance-config.h"
 #include "guidance-lisp.h"
 #include "guidance-backtrace-view.h"
 #include "guidance-environment-view.h"
@@ -26,6 +27,7 @@
 #include "guidance-thread-view.h"
 #include "guidance-trap-info.h"
 #include "guidance-trap-view.h"
+#include "guidance-xgtk.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <string.h>
@@ -51,9 +53,11 @@ extern void gdn_application_window_guile_init (void);
 struct _GdnLisp
 {
   GObject parent;
-  SCM original_input_port;  /* Stores Guile's default `current-input-port` */
-  SCM original_output_port; /* Stores Guile's default `current-output-port` */
-  SCM original_error_port;  /* Stores Guile's default `current-error-port` */
+  /* The SCM values below are in memory that Guile's collector does
+   * not scan.  Each is also held where it does look: the ports by
+   * variables of the module (gdn ports), and the thread by Guile for
+   * as long as it runs.  Do not add one here that nothing else
+   * holds. */
   int input_fd;
   SCM output_port;     /* A substitute `current-output-port` */
   SCM output_port_var; /* A Guile variable that holds output_port */
@@ -199,12 +203,10 @@ static void
 gdn_lisp_init (GdnLisp *self)
 {
   /* Create all the ports that bridge the worlds of GTK and Guile */
-  self->original_input_port = scm_current_input_port ();
   self->output_fd = unix_pty_fd_new ();
   self->input_port = port_from_unix_output_fd (self->output_fd);
   scm_set_current_input_port (self->input_port);
 
-  self->original_output_port = scm_current_output_port ();
   self->input_fd = unix_pty_fd_new ();
   self->output_port = port_from_unix_input_fd (self->input_fd);
   scm_set_current_output_port (self->output_port);
@@ -212,7 +214,6 @@ gdn_lisp_init (GdnLisp *self)
   /* Errors go to the same pseudoterminal as the output, so that the
    * Terminal shows the two in the order they were written.  What
    * Guile's error port writes is marked, to be shown as errors. */
-  self->original_error_port = scm_current_error_port ();
   self->error_port = marked_port_from_unix_input_fd (self->input_fd);
   scm_set_current_error_port (self->error_port);
 
@@ -278,15 +279,26 @@ gdn_lisp_get_default_thread (GdnLisp *self)
   return self->default_thread;
 }
 
+/* Guile's load path as it is now, as a NULL-terminated array to be
+ * freed with g_strfreev.  It can be called from any thread that is in
+ * Guile mode, as the GTK thread is.  A program can set %load-path to
+ * anything; whatever is not a list of strings is passed over, so that
+ * no Scheme error arises here. */
 char **
 gdn_lisp_get_paths (void)
 {
-  SCM           path = scm_vector (scm_c_eval_string ("%load-path"));
+  static SCM    load_path_var = SCM_BOOL_F;
   GStrvBuilder *builder = g_strv_builder_new ();
-  for (size_t i = 0; i < scm_c_vector_length (path); i++)
+
+  if (scm_is_false (load_path_var))
+    load_path_var = scm_c_public_lookup ("guile", "%load-path");
+  for (SCM path = scm_variable_ref (load_path_var); scm_is_pair (path);
+       path = scm_cdr (path))
     {
       char *str;
-      str = scm_to_utf8_string (scm_c_vector_ref (path, i));
+      if (!scm_is_string (scm_car (path)))
+        continue;
+      str = scm_to_utf8_string (scm_car (path));
       g_strv_builder_add (builder, str);
       free (str);
     }
@@ -501,8 +513,8 @@ after_gc_handler (G_GNUC_UNUSED void *hook_data,
                   void *              fn_data,
                   G_GNUC_UNUSED void *data)
 {
-  g_idle_add_full (G_PRIORITY_DEFAULT_IDLE, emit_after_gc,
-                   g_object_ref (fn_data), g_object_unref);
+  xgtk_invoke_on_main (emit_after_gc, g_object_ref (fn_data),
+                       g_object_unref);
   return NULL;
 }
 
@@ -515,8 +527,8 @@ after_sweep_handler (G_GNUC_UNUSED void *hook_data,
                      void *              fn_data,
                      G_GNUC_UNUSED void *data)
 {
-  g_idle_add_full (G_PRIORITY_DEFAULT_IDLE, emit_after_sweep,
-                   g_object_ref (fn_data), g_object_unref);
+  xgtk_invoke_on_main (emit_after_sweep, g_object_ref (fn_data),
+                       g_object_unref);
   return NULL;
 }
 
@@ -663,18 +675,42 @@ spawn_handler (G_GNUC_UNUSED void *data, SCM key, SCM args)
 }
 
 /* Opens the slave side of the pseudoterminal whose master is
- * MASTER_FD, with FLAGS, and makes it file descriptor TARGET_FD. */
-static void
-redirect_fd_to_pty (int master_fd, int flags, int target_fd)
+ * MASTER_FD, with FLAGS, and returns its descriptor.  It does not
+ * return if that cannot be done: Guidance cannot go on without its
+ * terminals.
+ *
+ * The REPL thread opens one too, for a program's error port, while the
+ * GTK thread may be at anything; so the name is found with ptsname_r,
+ * where there is one, which keeps it in the caller's memory.  ptsname
+ * keeps it in memory of its own, shared by all threads. */
+static int
+open_pty_slave (int master_fd, int flags)
 {
+  int fd;
+#ifdef HAVE_PTSNAME_R
+  char name[128];
+
+  if (ptsname_r (master_fd, name, sizeof name) != 0)
+    g_error ("Could not find the pseudoterminal for FD #%d", master_fd);
+#else
   const char *name = ptsname (master_fd);
-  int         fd;
 
   if (name == NULL)
     g_error ("Could not find the pseudoterminal for FD #%d", master_fd);
+#endif
   fd = open (name, flags | O_NOCTTY);
   if (fd < 0)
     g_error ("Could not open pseudoterminal %s", name);
+  return fd;
+}
+
+/* Makes the slave side of the pseudoterminal whose master is
+ * MASTER_FD, opened with FLAGS, file descriptor TARGET_FD. */
+static void
+redirect_fd_to_pty (int master_fd, int flags, int target_fd)
+{
+  int fd = open_pty_slave (master_fd, flags);
+
   if (dup2 (fd, target_fd) < 0)
     g_error ("Could not redirect FD #%d", target_fd);
   close (fd);
@@ -702,6 +738,10 @@ redirect_standard_fds (GdnLisp *self)
   fflush (stderr);
   out = original_out >= 0 ? fdopen (original_out, "w") : NULL;
   err = original_err >= 0 ? fdopen (original_err, "w") : NULL;
+  /* Only the GNU C library lets `stdout' and `stderr' be assigned to.
+   * Elsewhere they stay as they are, and Guidance's own messages go to
+   * the Terminal with the program's. */
+#ifdef __GLIBC__
   if (out != NULL)
     stdout = out;
   if (err != NULL)
@@ -709,6 +749,12 @@ redirect_standard_fds (GdnLisp *self)
       setvbuf (err, NULL, _IONBF, 0);
       stderr = err;
     }
+#else
+  if (out != NULL)
+    fclose (out);
+  if (err != NULL)
+    fclose (err);
+#endif
 
   redirect_fd_to_pty (self->output_fd, O_RDONLY, STDIN_FILENO);
   redirect_fd_to_pty (self->input_fd, O_WRONLY, STDOUT_FILENO);
@@ -745,16 +791,9 @@ set_port_utf8 (SCM port)
 static SCM
 port_from_unix_input_fd (int master_fd)
 {
-  char *name;
   int   slave_fd;
 
-  name = ptsname (master_fd);
-  if (name == NULL)
-    g_error ("Could not acquire slave pseudoterminal device for FD #%d",
-             master_fd);
-  slave_fd = open (name, O_WRONLY | O_NOCTTY);
-  if (slave_fd < 0)
-    g_error ("Could not open pseudoterminal %s", name);
+  slave_fd = open_pty_slave (master_fd, O_WRONLY);
   return set_port_utf8 (
       scm_fdopen (scm_from_int (slave_fd), scm_from_utf8_string ("w0")));
 }
@@ -801,6 +840,15 @@ marked_port_write (SCM port, SCM src, size_t start, size_t count)
   return count;
 }
 
+/* Closing an error port closes its descriptor.  A program that closes
+ * its error port is given a new one for its next run; without this,
+ * each such run left a descriptor open. */
+static void
+marked_port_close (SCM port)
+{
+  close ((int) SCM_STREAM (port));
+}
+
 /*
  * This procedure creates a write-only, unbuffered Guile port that
  * writes to the terminal of MASTER_FD, marking all it writes as error
@@ -809,21 +857,19 @@ marked_port_write (SCM port, SCM src, size_t start, size_t count)
 static SCM
 marked_port_from_unix_input_fd (int master_fd)
 {
-  char *name;
   int   slave_fd;
   SCM   port;
 
   if (marked_port_type == NULL)
-    marked_port_type =
-        scm_make_port_type ("gdn-error-port", NULL, marked_port_write);
+    {
+      marked_port_type =
+          scm_make_port_type ("gdn-error-port", NULL, marked_port_write);
+      scm_set_port_close (marked_port_type, marked_port_close);
+      /* Also when the collector finds one that was never closed. */
+      scm_set_port_needs_close_on_gc (marked_port_type, 1);
+    }
 
-  name = ptsname (master_fd);
-  if (name == NULL)
-    g_error ("Could not acquire slave pseudoterminal device for FD #%d",
-             master_fd);
-  slave_fd = open (name, O_WRONLY | O_NOCTTY);
-  if (slave_fd < 0)
-    g_error ("Could not open pseudoterminal %s", name);
+  slave_fd = open_pty_slave (master_fd, O_WRONLY);
   port = scm_c_make_port (marked_port_type, SCM_WRTNG, (scm_t_bits) slave_fd);
   scm_setvbuf (port, scm_from_utf8_symbol ("none"), SCM_UNDEFINED);
   return set_port_utf8 (port);
@@ -835,16 +881,9 @@ marked_port_from_unix_input_fd (int master_fd)
 static SCM
 port_from_unix_output_fd (int master_fd)
 {
-  char *name;
   int   slave_fd;
 
-  name = ptsname (master_fd);
-  if (name == NULL)
-    g_error ("Could not acquire slave pseudoterminal device for FD #%d",
-             master_fd);
-  slave_fd = open (name, O_RDONLY | O_NOCTTY);
-  if (slave_fd < 0)
-    g_error ("Could not open pseudoterminal %s", name);
+  slave_fd = open_pty_slave (master_fd, O_RDONLY);
 
   /* The pseudoterminal stays in canonical mode, which gives the program
    * a line at a time, and end-of-file for Ctrl+D (see the terminal
@@ -882,7 +921,8 @@ response_data_to_scm (GdnLispUserInput *input)
 SCM
 gdn_lisp_to_scm (GdnLisp *self)
 {
-  return scm_make_foreign_object_1 (scm_lisp_type, self);
+  /* A reference that is never given up; see guidance-xgtk.h. */
+  return scm_make_foreign_object_1 (scm_lisp_type, g_object_ref (self));
 }
 
 static void *

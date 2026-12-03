@@ -59,13 +59,24 @@ static void        entry_unbind (GtkSignalListItemFactory *factory,
 // INITIALIZATION
 ////////////////////////////////////////////////////////////////
 
+/* The lists are kept until the object is finalized, not let go of
+ * here: the REPL thread reads them, to hand them new rows, and may do
+ * so after the window has closed. */
 static void
 gdn_module_view_dispose (GObject *object)
 {
+  gtk_widget_dispose_template (GTK_WIDGET (object), GDN_TYPE_MODULE_VIEW);
+  G_OBJECT_CLASS (gdn_module_view_parent_class)->dispose (object);
+}
+
+static void
+gdn_module_view_finalize (GObject *object)
+{
   GdnModuleView *self = GDN_MODULE_VIEW (object);
+
   g_clear_object (&self->model);
   g_clear_object (&self->store);
-  G_OBJECT_CLASS (gdn_module_view_parent_class)->dispose (object);
+  G_OBJECT_CLASS (gdn_module_view_parent_class)->finalize (object);
 }
 
 static void
@@ -73,6 +84,7 @@ gdn_module_view_class_init (GdnModuleViewClass *klass)
 {
   GtkWidgetClass *widget_class = GTK_WIDGET_CLASS (klass);
   G_OBJECT_CLASS (klass)->dispose = gdn_module_view_dispose;
+  G_OBJECT_CLASS (klass)->finalize = gdn_module_view_finalize;
 
   gtk_widget_class_set_template_from_resource (
       widget_class, "/com/lonelycactus/Guidance/gtk/module-view.ui");
@@ -105,10 +117,10 @@ gdn_module_view_init (GdnModuleView *self)
       G_LIST_MODEL (g_object_ref (self->store)), FALSE, FALSE,
       create_child_model, self, NULL);
 
-  gtk_list_view_set_model (
-      self->list_view,
-      GTK_SELECTION_MODEL (gtk_no_selection_new (
-          G_LIST_MODEL (g_object_ref (self->model)))));
+  GtkNoSelection *selection =
+      gtk_no_selection_new (G_LIST_MODEL (g_object_ref (self->model)));
+  gtk_list_view_set_model (self->list_view, GTK_SELECTION_MODEL (selection));
+  g_object_unref (selection);
 
   factory = gtk_signal_list_item_factory_new ();
   g_signal_connect (factory, "setup", G_CALLBACK (entry_setup), self);
@@ -277,7 +289,8 @@ SCM
 gdn_module_view_to_scm (GdnModuleView *self)
 {
   g_assert (GDN_IS_MODULE_VIEW (self));
-  return scm_make_foreign_object_1 (scm_module_view_type, self);
+  /* A reference that is never given up; see guidance-xgtk.h. */
+  return scm_make_foreign_object_1 (scm_module_view_type, g_object_ref (self));
 }
 
 static char *
@@ -286,14 +299,157 @@ vector_string_ref (SCM vec, size_t i)
   return scm_to_utf8_string (scm_c_vector_ref (vec, i));
 }
 
+/* True if MODULES is a vector of #(NAME FILE), both strings. */
+static gboolean
+modules_p (SCM modules)
+{
+  if (!scm_is_vector (modules))
+    return FALSE;
+  for (size_t i = 0; i < scm_c_vector_length (modules); i++)
+    {
+      SCM entry = scm_c_vector_ref (modules, i);
+      if (!scm_is_vector (entry) || scm_c_vector_length (entry) != 2
+          || !scm_is_string (scm_c_vector_ref (entry, 0))
+          || !scm_is_string (scm_c_vector_ref (entry, 1)))
+        return FALSE;
+    }
+  return TRUE;
+}
+
+/* True if PROCS is a vector of #(NAME FILE LINE TRAPPABLE?), where
+ * NAME and FILE are strings and LINE an integer that fits an int. */
+static gboolean
+procedures_p (SCM procs)
+{
+  if (!scm_is_vector (procs))
+    return FALSE;
+  for (size_t i = 0; i < scm_c_vector_length (procs); i++)
+    {
+      SCM entry = scm_c_vector_ref (procs, i);
+      if (!scm_is_vector (entry) || scm_c_vector_length (entry) != 4
+          || !scm_is_string (scm_c_vector_ref (entry, 0))
+          || !scm_is_string (scm_c_vector_ref (entry, 1))
+          || !scm_is_signed_integer (scm_c_vector_ref (entry, 2), G_MININT,
+                                     G_MAXINT))
+        return FALSE;
+    }
+  return TRUE;
+}
+
+typedef struct
+{
+  GdnModuleView *view;
+  GPtrArray *    modules; /* of GdnModuleInfo, the whole new list */
+} ModuleUpdate;
+
+static void
+module_update_free (gpointer data)
+{
+  ModuleUpdate *u = data;
+  g_object_unref (u->view);
+  g_ptr_array_unref (u->modules);
+  g_free (u);
+}
+
+/* GTK THREAD: Makes the list of modules that of the update.
+ *
+ * A module that is listed already keeps its row.  The list used to be
+ * replaced whole, with a new row for every module, each time one was
+ * loaded; a module that the operator had opened then closed, and the
+ * procedures under it were thrown away. */
+static gboolean
+apply_module_update (gpointer data)
+{
+  ModuleUpdate *u = data;
+  GListStore *  store = u->view->store;
+  GListModel *  model = G_LIST_MODEL (store);
+  guint         n_old = g_list_model_get_n_items (model);
+  guint         n_new = u->modules->len;
+  GHashTable *  listed = g_hash_table_new_full (g_str_hash, g_str_equal, NULL,
+                                                g_object_unref);
+
+  /* In place of each new row for a module that is listed, with the
+   * same file, the row that it has. */
+  for (guint i = 0; i < n_old; i++)
+    {
+      GdnModuleInfo *info = g_list_model_get_item (model, i);
+      g_hash_table_insert (listed,
+                           (gpointer) gdn_module_info_get_module_name (info),
+                           info);
+    }
+  for (guint i = 0; i < n_new; i++)
+    {
+      GdnModuleInfo *fresh = u->modules->pdata[i];
+      GdnModuleInfo *old = g_hash_table_lookup (
+          listed, gdn_module_info_get_module_name (fresh));
+      if (old != NULL
+          && g_strcmp0 (gdn_module_info_get_file (old),
+                        gdn_module_info_get_file (fresh))
+                 == 0)
+        {
+          u->modules->pdata[i] = g_object_ref (old);
+          g_object_unref (fresh);
+        }
+    }
+
+  /* Walk the two lists together, and make the one the other by single
+   * insertions and removals.  A row that stays is never taken out and
+   * put back, even between two that are new: that would close it as
+   * surely as replacing the whole list did. */
+  GHashTable *present = g_hash_table_new (NULL, NULL);
+  guint       pos = 0, next = 0;
+
+  for (guint i = 0; i < n_old; i++)
+    {
+      GdnModuleInfo *info = g_list_model_get_item (model, i);
+      g_hash_table_add (present, info);
+      g_object_unref (info);
+    }
+  while (pos < g_list_model_get_n_items (model) || next < n_new)
+    {
+      GdnModuleInfo *have = g_list_model_get_item (model, pos); /* or NULL */
+      GdnModuleInfo *want = next < n_new ? u->modules->pdata[next] : NULL;
+
+      if (have != NULL && have == want)
+        {
+          pos++;
+          next++;
+        }
+      else if (want != NULL && !g_hash_table_contains (present, want))
+        {
+          g_list_store_insert (store, pos, want);
+          g_hash_table_add (present, want);
+          pos++;
+          next++;
+        }
+      else if (have != NULL)
+        {
+          /* A row that is no longer wanted; or one that is, further
+           * on, out of its order, which is put back when it is come
+           * to. */
+          g_hash_table_remove (present, have);
+          g_list_store_remove (store, pos);
+        }
+      else
+        /* A module named twice in the update: it has its row. */
+        next++;
+      g_clear_object (&have);
+    }
+  g_hash_table_unref (present);
+  g_hash_table_unref (listed);
+  return G_SOURCE_REMOVE;
+}
+
 /* GUILE THREAD: (gdn-update-modules! view modules), where MODULES is a
- * vector of #(NAME FILE).  Replaces the module list. */
+ * vector of #(NAME FILE): the whole list of modules, as it now is. */
 static SCM
 scm_update_modules_x (SCM s_self, SCM modules)
 {
   scm_assert_foreign_object_type (scm_module_view_type, s_self);
-  SCM_ASSERT_TYPE (scm_is_vector (modules), modules, SCM_ARG2,
-                   "gdn-update-modules!", "vector");
+  /* Checked before anything is allocated, so that what follows cannot
+   * fail and leave it behind. */
+  SCM_ASSERT_TYPE (modules_p (modules), modules, SCM_ARG2,
+                   "gdn-update-modules!", "vector of #(name file)");
 
   GdnModuleView *self = scm_foreign_object_ref (s_self, 0);
   size_t         len = scm_c_vector_length (modules);
@@ -308,7 +464,10 @@ scm_update_modules_x (SCM s_self, SCM modules)
       free (name);
       free (file);
     }
-  xgtk_list_store_replace_all_on_main (self->store, items);
+  ModuleUpdate *u = g_new0 (ModuleUpdate, 1);
+  u->view = g_object_ref (self);
+  u->modules = items;
+  xgtk_invoke_on_main (apply_module_update, u, module_update_free);
   return SCM_UNSPECIFIED;
 }
 
@@ -363,8 +522,9 @@ scm_set_module_procedures_x (SCM s_self, SCM s_module_name, SCM procs)
   scm_assert_foreign_object_type (scm_module_view_type, s_self);
   SCM_ASSERT_TYPE (scm_is_string (s_module_name), s_module_name, SCM_ARG2,
                    "gdn-set-module-procedures!", "string");
-  SCM_ASSERT_TYPE (scm_is_vector (procs), procs, SCM_ARG3,
-                   "gdn-set-module-procedures!", "vector");
+  SCM_ASSERT_TYPE (procedures_p (procs), procs, SCM_ARG3,
+                   "gdn-set-module-procedures!",
+                   "vector of #(name file line trappable?)");
 
   ProcedureUpdate *u = g_new0 (ProcedureUpdate, 1);
   char *           module_name = scm_to_utf8_string (s_module_name);

@@ -25,7 +25,6 @@ struct _GdnTrapView
 {
   GtkBox parent_instance;
 
-  GtkScrolledWindow *  scrolled_window;
   GtkColumnView *      column_view;
   GtkColumnViewColumn *name_col;
   GtkColumnViewColumn *index_col;
@@ -102,10 +101,32 @@ static void delete_unbind (GtkListItemFactory *factory,
 // INITIALIZATION
 ////////////////////////////////////////////////////////////////
 
+/* The lists are kept until the object is finalized, not let go of
+ * here: the REPL thread reads them, to hand them new rows, and may do
+ * so after the window has closed. */
+static void
+gdn_trap_view_dispose (GObject *object)
+{
+  gtk_widget_dispose_template (GTK_WIDGET (object), GDN_TYPE_TRAP_VIEW);
+  G_OBJECT_CLASS (gdn_trap_view_parent_class)->dispose (object);
+}
+
+static void
+gdn_trap_view_finalize (GObject *object)
+{
+  GdnTrapView *self = GDN_TRAP_VIEW (object);
+
+  g_clear_object (&self->store);
+  G_OBJECT_CLASS (gdn_trap_view_parent_class)->finalize (object);
+}
+
 static void
 gdn_trap_view_class_init (GdnTrapViewClass *klass)
 {
   GtkWidgetClass *widget_class = GTK_WIDGET_CLASS (klass);
+
+  G_OBJECT_CLASS (klass)->dispose = gdn_trap_view_dispose;
+  G_OBJECT_CLASS (klass)->finalize = gdn_trap_view_finalize;
 
   gtk_widget_class_set_template_from_resource (
       widget_class, "/com/lonelycactus/Guidance/gtk/trap-view.ui");
@@ -193,6 +214,7 @@ name_setup (G_GNUC_UNUSED GtkListItemFactory *factory,
   label = GTK_LABEL (gtk_label_new (""));
   gtk_label_set_xalign (label, 0);
   gtk_label_set_width_chars (label, 30);
+  gtk_label_set_ellipsize (label, PANGO_ELLIPSIZE_END);
   gtk_list_item_set_child (list_item, GTK_WIDGET (label));
 }
 
@@ -209,8 +231,6 @@ name_bind (G_GNUC_UNUSED GtkListItemFactory *factory,
   obj = gtk_list_item_get_item (list_item);
   info = GDN_TRAP_INFO (obj);
   gtk_label_set_text (label, gdn_trap_info_get_name (info));
-  if (label)
-    gtk_label_set_ellipsize (label, PANGO_ELLIPSIZE_END);
 }
 
 static void
@@ -251,7 +271,7 @@ index_bind (G_GNUC_UNUSED GtkListItemFactory *factory,
   char *str;
   str = g_strdup_printf ("%d", index);
   gtk_label_set_text (label, str);
-  free (str);
+  g_free (str);
 }
 
 static void
@@ -349,9 +369,12 @@ static void
 set_column_view_model (GtkColumnView *view, GListModel *model)
 {
   GtkNoSelection *nosel_model;
+  /* The selection model takes the reference it is given; the view
+   * takes one of its own to the selection model. */
   nosel_model =
       gtk_no_selection_new (G_LIST_MODEL (g_object_ref (G_OBJECT (model))));
   gtk_column_view_set_model (view, GTK_SELECTION_MODEL (nosel_model));
+  g_object_unref (nosel_model);
 }
 
 static void
@@ -367,6 +390,8 @@ add_column_factory (GtkColumnViewColumn *col,
   g_signal_connect (factory, "bind", G_CALLBACK (bind), user_data);
   g_signal_connect (factory, "unbind", G_CALLBACK (unbind), user_data);
   gtk_column_view_column_set_factory (col, GTK_LIST_ITEM_FACTORY (factory));
+  /* The column holds it now. */
+  g_object_unref (factory);
 }
 
 ////////////////////////////////////////////////////////////////
@@ -377,7 +402,8 @@ SCM
 gdn_trap_view_to_scm (GdnTrapView *self)
 {
   g_assert_cmpuint (G_OBJECT_TYPE (self), ==, GDN_TYPE_TRAP_VIEW);
-  return scm_make_foreign_object_1 (scm_trap_view_type, self);
+  /* A reference that is never given up; see guidance-xgtk.h. */
+  return scm_make_foreign_object_1 (scm_trap_view_type, g_object_ref (self));
 }
 
 /* GUILE THREAD: Since traps are stored per-thread, this procedure
@@ -393,10 +419,16 @@ scm_update_traps_x (SCM s_self, SCM trap_list)
   size_t       len = scm_c_vector_length (trap_vec);
   GPtrArray *  items = g_ptr_array_new_full (len, g_object_unref);
 
+  /* Making a row asks Guile for the trap's name and state, which fails
+   * if the trap has gone.  The rows made so far are then freed. */
+  scm_dynwind_begin (0);
+  scm_dynwind_unwind_handler ((void (*) (void *)) g_ptr_array_unref, items,
+                              0);
   for (size_t i = 0; i < len; i++)
     g_ptr_array_add (items,
-                     trap_info_new_from_trap_id (
-                         scm_to_int (scm_c_vector_ref (trap_vec, i)), 0));
+                     gdn_trap_info_new_from_trap_id (
+                         scm_to_int (scm_c_vector_ref (trap_vec, i))));
+  scm_dynwind_end ();
 
   /* The GListModel can only be updated from the GTK thread. */
   xgtk_list_store_replace_all_on_main (self->store, items);

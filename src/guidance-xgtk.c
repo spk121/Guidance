@@ -19,12 +19,62 @@
 #include "guidance-xgtk.h"
 #include <stdio.h>
 
+/* Atomic: the window has been closed. */
+static gint closed = FALSE;
+
+typedef struct
+{
+  GSourceFunc    func;
+  gpointer       data;
+  GDestroyNotify notify;
+} MainCall;
+
+static gboolean
+main_call_run (gpointer user_data)
+{
+  MainCall *call = user_data;
+
+  if (!g_atomic_int_get (&closed))
+    call->func (call->data);
+  return G_SOURCE_REMOVE;
+}
+
+static void
+main_call_free (gpointer user_data)
+{
+  MainCall *call = user_data;
+
+  if (call->notify != NULL)
+    call->notify (call->data);
+  g_free (call);
+}
+
+void
+xgtk_invoke_on_main_full (int            priority,
+                          GSourceFunc    func,
+                          gpointer       data,
+                          GDestroyNotify notify)
+{
+  MainCall *call = g_new0 (MainCall, 1);
+
+  call->func = func;
+  call->data = data;
+  call->notify = notify;
+  /* Idle sources of equal priority are dispatched in the order they
+   * were added, which keeps the GUI updates in order. */
+  g_idle_add_full (priority, main_call_run, call, main_call_free);
+}
+
 void
 xgtk_invoke_on_main (GSourceFunc func, gpointer data, GDestroyNotify notify)
 {
-  /* Idle sources of equal priority are dispatched in the order they
-   * were added, which keeps the GUI updates in order. */
-  g_idle_add_full (G_PRIORITY_DEFAULT_IDLE, func, data, notify);
+  xgtk_invoke_on_main_full (G_PRIORITY_DEFAULT_IDLE, func, data, notify);
+}
+
+void
+xgtk_set_closed (void)
+{
+  g_atomic_int_set (&closed, TRUE);
 }
 
 typedef struct

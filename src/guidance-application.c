@@ -20,56 +20,21 @@
 #include "guidance-application-window.h"
 #include "guidance-config.h"
 
-typedef enum
-{
-  GDN_APPLICATION_MODE_UNKNOWN,
-  GDN_APPLICATION_MODE_GUIDED,
-  GDN_APPLICATION_MODE_REPL
-} GdnApplicationMode;
-
 struct _GdnApplication
 {
   GtkApplication parent_instance;
-  gulong         activate_handler_id;
-  GdnApplicationMode mode;
-  int            argc;
-  char **        argv;
-  char *         args;
 };
 
 G_DEFINE_TYPE (GdnApplication, gdn_application, GTK_TYPE_APPLICATION)
 
-GdnApplication *_default = NULL;
-
 static void
 gdn_application_init (G_GNUC_UNUSED GdnApplication *app)
 {
-#ifdef REPL_MODE
-  app->mode = GDN_APPLICATION_MODE_REPL;
-#else
-  app->mode = GDN_APPLICATION_MODE_GUIDED;
-#endif
 }
 
 static void
-application_finalize (GObject *object)
+gdn_application_class_init (G_GNUC_UNUSED GdnApplicationClass *klass)
 {
-  GdnApplication *self = GDN_APPLICATION (object);
-  g_strfreev (self->argv);
-  self->argv = NULL;
-  self->argc = 0;
-  self->mode = GDN_APPLICATION_MODE_UNKNOWN;
-
-  /* Don't forget to chain up. */
-  G_OBJECT_CLASS (gdn_application_parent_class)->finalize (object);
-}
-
-static void
-gdn_application_class_init (GdnApplicationClass *klass)
-{
-  GObjectClass *gobj_class = G_OBJECT_CLASS (klass);
-
-  gobj_class->finalize = application_finalize;
 }
 
 static void
@@ -104,7 +69,17 @@ handle_quit (G_GNUC_UNUSED GSimpleAction *action,
              G_GNUC_UNUSED GVariant *     parameter,
              gpointer                     user_data)
 {
-  g_application_quit (G_APPLICATION (user_data));
+  GtkApplication *app = GTK_APPLICATION (user_data);
+  GList *         windows = g_list_copy (gtk_application_get_windows (app));
+
+  /* The window is destroyed first, as it is when it is closed, so that
+   * it is disposed of either way: its timers and watchers removed, and
+   * what the REPL thread asks of it from then on dropped.  Quitting
+   * alone leaves the window as it is until the process ends. */
+  for (GList *window = windows; window != NULL; window = window->next)
+    gtk_window_destroy (GTK_WINDOW (window->data));
+  g_list_free (windows);
+  g_application_quit (G_APPLICATION (app));
 }
 
 /* The app's "activate" signal handler */
@@ -156,12 +131,5 @@ gdn_application_new (void)
   g_action_map_add_action (G_ACTION_MAP (app), G_ACTION (quit));
   g_object_unref (quit);
 
-  _default = app;
   return app;
-}
-
-GdnApplication *
-gdn_application_get_default (void)
-{
-  return _default;
 }
