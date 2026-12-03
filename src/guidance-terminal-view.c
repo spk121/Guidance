@@ -469,11 +469,18 @@ rebuild_history_menu (GdnTerminalView *self)
   g_menu_remove_all (self->history_menu);
   for (int i = 0; item != NULL && i < MAX_HISTORY_MENU; item = item->next, i++)
     {
-      /* An entry of several lines is shown on one. */
+      /* An entry of several lines is shown on one.  A menu takes an
+       * underscore in a label to mark the key that chooses the item,
+       * and shows the label without it: (_pk_ x) became (pk x).  Two
+       * underscores stand for one. */
       char **    lines = g_strsplit (item->data, "\n", -1);
-      char *     label = g_strjoinv (" ↵ ", lines);
+      char *     joined = g_strjoinv (" ↵ ", lines);
+      char **    pieces = g_strsplit (joined, "_", -1);
+      char *     label = g_strjoinv ("__", pieces);
       GMenuItem *menu_item = g_menu_item_new (label, NULL);
       g_free (label);
+      g_strfreev (pieces);
+      g_free (joined);
       g_strfreev (lines);
       g_menu_item_set_action_and_target (menu_item, "terminal.recall", "s",
                                          (const char *) item->data);
