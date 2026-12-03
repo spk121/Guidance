@@ -78,8 +78,7 @@ struct _GdnApplicationWindow
   GdnThreadView *thread_view;
 
   /* Traps tab */
-  GtkScrolledWindow *trap_window;
-  GdnTrapView *      trap_view;
+  GdnTrapView *trap_view;
 
   /* Module tab */
   GtkScrolledWindow *module_window;
@@ -265,6 +264,7 @@ gdn_application_window_class_init (GdnApplicationWindowClass *klass)
    * still made in gdn_application_window_init and put in place by
    * hand; each moves here as it is reworked. */
   g_type_ensure (GDN_TYPE_THREAD_VIEW);
+  g_type_ensure (GDN_TYPE_TRAP_VIEW);
 
   gtk_widget_class_set_template_from_resource (
       widget_class, "/com/lonelycactus/Guidance/gtk/guidance-window.ui");
@@ -287,7 +287,7 @@ gdn_application_window_class_init (GdnApplicationWindowClass *klass)
   BIND (peek_clear_button);
   BIND (terminal_box);
   BIND (thread_view);
-  BIND (trap_window);
+  BIND (trap_view);
   BIND (module_window);
   BIND (environment_window);
   BIND (backtrace_box);
@@ -357,9 +357,6 @@ gdn_application_window_init (GdnApplicationWindow *self)
   g_signal_connect (self->source_view, "delete-breakpoint",
                     G_CALLBACK (handle_source_view_delete_breakpoint), self);
 
-  self->trap_view = g_object_new (GDN_TYPE_TRAP_VIEW, NULL);
-  gtk_scrolled_window_set_child (self->trap_window,
-                                 GTK_WIDGET (self->trap_view));
   g_signal_connect (self->trap_view, "enable-trap",
                     G_CALLBACK (handle_trap_view_enable), self);
   g_signal_connect (self->trap_view, "delete-trap",

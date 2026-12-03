@@ -2107,7 +2107,15 @@ looking and working as before:
       left, and no fields for its columns: only the registering of
       the types that the markup names, and the taking of new rows
       from the REPL.
-- [ ] Traps.
+- [x] **Traps.**  The first page with cells that are not text.
+      `GdnTrapInfo` has properties, and `trap-view.ui` the page.  The
+      Delete button has no C of its own: it names an action of the
+      page, `trap.delete`, installed with
+      `gtk_widget_class_install_action`, and its target is bound to
+      a property of the row.  The Active switch shows the row's
+      `enabled` by a binding, and reports a change by a signal, whose
+      handler is the one procedure left for a cell.
+      `guidance-trap-view.c` fell from 451 lines to 214.
 - [ ] Environment.
 - [ ] Modules.
 - [ ] Backtrace.
@@ -2138,3 +2146,28 @@ What the first page taught:
 - The page brought its own scrolled window, and the window had put
   it inside another; naming the page in the window's markup removed
   the outer one.
+
+What the second, Traps, added:
+
+- A button in a row wants an action, not a handler.  The page
+  installs the action; the button's markup names it and binds its
+  target to the row.  The target is a `GVariant`, so the row object
+  has a property that is the index as one.  Nothing is connected,
+  and nothing holds a reference to anything.
+- A signal handler in a cell needs a scope.  A cell written inside
+  the page's file, as text for a `GtkBuilderListItemFactory`, is
+  built by a builder of its own, which does not know the page's
+  callbacks.  So a cell with a handler is a file of its own
+  (`trap-active-cell.ui`), and the page makes its factory in `init`
+  with a `GtkBuilderCScope` to which the handler has been added.
+  Cells without handlers stay in the page's file.
+- A label cannot be bound to a number.  The row object has a second
+  property that is the index as text.  Such derived, read-only
+  properties are the place for anything a cell would otherwise have
+  to compute.
+- A switch bound to the row is set whenever the row is bound, which
+  looks to its handler like the operator moving it.  The handler
+  tells the two apart as before, by whether the switch now differs
+  from the row.
+- The taking of the list from the template is now two procedures in
+  `guidance-xgtk.c`, used by both pages.

@@ -302,14 +302,7 @@
                             <property name="name">traps</property>
                             <property name="title">Traps</property>
                             <property name="child">
-                              <object class="GtkScrolledWindow" id="trap_window">
-                                <property name="hexpand">True</property>
-                                <property name="vexpand">True</property>
-                                <child>
-                                  <object class="GtkColumnView">
-                                  </object>
-                                </child>
-                              </object>
+                              <object class="GdnTrapView" id="trap_view"/>
                             </property>
                           </object>
                         </child>

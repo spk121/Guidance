@@ -23,16 +23,23 @@
 
 G_BEGIN_DECLS
 
+/*
+ * One row of the Traps page: a trap, as Guile has it when the row is
+ * made.  Its properties, set then and not changed, are what
+ * trap-view.ui binds its cells to:
+ *
+ *   "index"       the trap's number                       int
+ *   "index-text"  the same, as text for a label            string
+ *   "name"        Guile's name for it                     string
+ *   "enabled"     whether it is switched on               boolean
+ *   "target"      the index, as the target of an action   GVariant
+ */
 #define GDN_TRAP_INFO_TYPE (gdn_trap_info_get_type ())
 G_DECLARE_FINAL_TYPE (GdnTrapInfo, gdn_trap_info, GDN, TRAP_INFO, GObject)
 
-void gdn_trap_info_store_update (GListStore *store, int trap_cur);
-void gdn_trap_info_guile_init (void);
-GListStore *gdn_trap_info_get_model (void);
-void        gdn_trap_info_add_proc_trap_async (SCM proc);
-int         gdn_trap_info_get_index (GdnTrapInfo *info);
-const char *gdn_trap_info_get_name (GdnTrapInfo *info);
-gboolean     gdn_trap_info_get_active (GdnTrapInfo *info);
+void         gdn_trap_info_guile_init (void);
 GdnTrapInfo *gdn_trap_info_new_from_trap_id (int trap);
+int          gdn_trap_info_get_index (GdnTrapInfo *info);
+gboolean     gdn_trap_info_get_enabled (GdnTrapInfo *info);
 
 G_END_DECLS

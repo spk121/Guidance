@@ -49,9 +49,7 @@ gdn_thread_view_dispose (GObject *object)
   G_OBJECT_CLASS (gdn_thread_view_parent_class)->dispose (object);
 }
 
-/* The list is kept until here, not let go of in dispose: the REPL
- * thread reads it, to hand it new rows, and may do so after the window
- * has closed. */
+/* The list is kept until here; see xgtk_widget_ref_template_object. */
 static void
 gdn_thread_view_finalize (GObject *object)
 {
@@ -74,9 +72,7 @@ gdn_thread_view_class_init (GdnThreadViewClass *klass)
   g_type_ensure (GDN_THREAD_INFO_TYPE);
   gtk_widget_class_set_template_from_resource (
       widget_class, "/com/lonelycactus/Guidance/gtk/thread-view.ui");
-  /* The list is named so that init can ask for it, but not stored in
-   * the object for us: see gdn_thread_view_init. */
-  gtk_widget_class_bind_template_child_full (widget_class, "store", FALSE, 0);
+  xgtk_widget_class_name_template_object (widget_class, "store");
 }
 
 static void
@@ -84,12 +80,8 @@ gdn_thread_view_init (GdnThreadView *self)
 {
   gtk_widget_init_template (GTK_WIDGET (self));
 
-  /* The view's own reference to the list that the markup made.  A
-   * child that the template stores in the object is let go of when
-   * the template is disposed of, and this must outlast that; see
-   * finalize. */
-  self->store = g_object_ref (G_LIST_STORE (gtk_widget_get_template_child (
-      GTK_WIDGET (self), GDN_TYPE_THREAD_VIEW, "store")));
+  self->store = xgtk_widget_ref_template_object (
+      GTK_WIDGET (self), GDN_TYPE_THREAD_VIEW, "store");
 }
 
 ////////////////////////////////////////////////////////////////

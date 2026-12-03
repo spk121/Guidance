@@ -1,32 +1,123 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The Traps page.
+
+  As in thread-view.ui, the list, its columns and its cells are all
+  here, and a cell's contents are bound to properties of the row's
+  GdnTrapInfo.
+
+  Two of the cells are not just text.  The Delete button needs no C of
+  its own: it names an action of the page, "trap.delete", and its
+  target, the trap's index, is bound to a property of the row.  The
+  Active switch shows the row's "enabled", but a switch that the
+  operator moves has to say so, and that is a signal: its handler,
+  trap_active_changed, is in guidance-trap-view.c.
+-->
 <interface>
   <requires lib="gtk" version="4.22"/>
   <template class="GdnTrapView" parent="GtkBox">
     <child>
-      <object class="GtkScrolledWindow" id="scrolled_window">
+      <object class="GtkScrolledWindow">
         <property name="hexpand">True</property>
         <property name="vexpand">True</property>
         <child>
-          <object class="GtkColumnView" id="column_view">
-            <property name="single-click-activate">True</property>
+          <object class="GtkColumnView">
+            <property name="model">
+              <object class="GtkNoSelection">
+                <property name="model">
+                  <object class="GListStore" id="store">
+                    <property name="item-type">GdnTrapInfo</property>
+                  </object>
+                </property>
+              </object>
+            </property>
             <child>
-              <object class="GtkColumnViewColumn" id="name_col">
+              <object class="GtkColumnViewColumn">
                 <property name="title">Trap Name</property>
+                <property name="resizable">True</property>
+                <property name="expand">True</property>
+                <property name="factory">
+                  <object class="GtkBuilderListItemFactory">
+                    <property name="bytes"><![CDATA[
+<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <template class="GtkColumnViewCell">
+    <property name="child">
+      <object class="GtkLabel">
+        <property name="xalign">0</property>
+        <property name="width-chars">30</property>
+        <property name="ellipsize">end</property>
+        <binding name="label">
+          <lookup name="name" type="GdnTrapInfo">
+            <lookup name="item">GtkColumnViewCell</lookup>
+          </lookup>
+        </binding>
+      </object>
+    </property>
+  </template>
+</interface>
+                    ]]></property>
+                  </object>
+                </property>
               </object>
             </child>
             <child>
-              <object class="GtkColumnViewColumn" id="index_col">
+              <object class="GtkColumnViewColumn">
                 <property name="title">ID</property>
+                <property name="factory">
+                  <object class="GtkBuilderListItemFactory">
+                    <property name="bytes"><![CDATA[
+<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <template class="GtkColumnViewCell">
+    <property name="child">
+      <object class="GtkLabel">
+        <binding name="label">
+          <lookup name="index-text" type="GdnTrapInfo">
+            <lookup name="item">GtkColumnViewCell</lookup>
+          </lookup>
+        </binding>
+      </object>
+    </property>
+  </template>
+</interface>
+                    ]]></property>
+                  </object>
+                </property>
               </object>
             </child>
             <child>
-              <object class="GtkColumnViewColumn" id="active_col">
+              <object class="GtkColumnViewColumn" id="active_column">
                 <property name="title">Active</property>
               </object>
             </child>
             <child>
-              <object class="GtkColumnViewColumn" id="delete_col">
+              <object class="GtkColumnViewColumn">
                 <property name="title">Delete</property>
+                <property name="factory">
+                  <object class="GtkBuilderListItemFactory">
+                    <property name="bytes"><![CDATA[
+<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <template class="GtkColumnViewCell">
+    <property name="child">
+      <object class="GtkButton">
+        <property name="icon-name">edit-delete</property>
+        <property name="halign">start</property>
+        <property name="tooltip-text">Delete this trap</property>
+        <property name="action-name">trap.delete</property>
+        <binding name="action-target">
+          <lookup name="target" type="GdnTrapInfo">
+            <lookup name="item">GtkColumnViewCell</lookup>
+          </lookup>
+        </binding>
+      </object>
+    </property>
+  </template>
+</interface>
+                    ]]></property>
+                  </object>
+                </property>
               </object>
             </child>
           </object>

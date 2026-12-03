@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The cell of the Traps page's Active column: a switch that shows
+  whether the row's trap is enabled.
+
+  It is a file of its own, where the other cells are written in
+  trap-view.ui, because it has a signal handler.  A handler's name is
+  looked up in a scope, and a cell written inside another file does not
+  get that file's scope: guidance-trap-view.c makes this cell's factory
+  with a scope that knows trap_active_changed.
+-->
+<interface>
+  <requires lib="gtk" version="4.22"/>
+  <template class="GtkColumnViewCell">
+    <property name="child">
+      <object class="GtkSwitch">
+        <property name="halign">start</property>
+        <property name="valign">center</property>
+        <binding name="active">
+          <lookup name="enabled" type="GdnTrapInfo">
+            <lookup name="item">GtkColumnViewCell</lookup>
+          </lookup>
+        </binding>
+        <signal name="notify::active" handler="trap_active_changed"/>
+      </object>
+    </property>
+  </template>
+</interface>
