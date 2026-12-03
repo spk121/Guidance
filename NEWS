@@ -1,6 +1,49 @@
 Guidance NEWS
 =============
 
+0.2.1 (2026-12-03), an alpha release
+------------------------------------
+
+Fixes, and a rework of the inside.  Nothing is added or taken away.
+
+* Requirements.  Guidance now needs GTK 4.22, GLib 2.88 and Guile
+  3.0.11, or later: the versions in Ubuntu 26.04, which is what it is
+  built and tested on.  0.2.0 needed GTK 4.10, GLib 2.74 and Guile
+  3.0.9.
+
+* The pages are reworked in the idiom of GTK 4.  Their rows and cells
+  are in the markup, bound to properties; their buttons are actions.
+  The window of keyboard shortcuts no longer uses a widget that GTK
+  has deprecated.  They look and work as before.
+
+* Quitting.  SIGINT and SIGTERM now quit Guidance as the Quit action
+  does.  They used to be ignored, or to end it with nothing taken
+  down.
+
+* Values that cannot be printed.  A value whose printer fails, as a
+  record type's own printer can, used to end the REPL when it was the
+  result of an expression, and cost a frame its entry on the
+  Backtrace page.  It is now shown as
+  #<a value that cannot be printed>.
+
+* The command line.  --use-srfi with a number that no SRFI has used
+  to end the REPL as it started, and is now reported.  An empty
+  string is no longer taken for the program's name.
+
+* Mistakes at the prompt.  A wrong argument to one of Guidance's own
+  procedures, such as (add-trap-at-procedure-call! 42), is reported
+  in one line; it used to enter error mode.  (gdn-top-repl) at the
+  prompt is an error, where it started a second REPL in the first.
+
+* Breakpoints under a relative load path.  With -L lib, a breakpoint
+  set in a file found there never took effect.  It does now.
+
+* The Environment page gave the CPU times of child processes in
+  clock ticks, as if they were seconds.
+
+* Faults found by reviews of the C and of the Scheme, listed in
+  PLAN.md, are fixed.
+
 0.2.0 (2026-12-01), an alpha release
 ------------------------------------
 

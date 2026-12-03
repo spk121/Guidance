@@ -7,7 +7,7 @@ It is a version of the Guile REPL with a GUI and some extra features.
 Largely, you call Guidance the way you would call Guile, then press
 Run.
 
-Guidance 0.2.0 is an alpha release.  The debugger works: breakpoints,
+Guidance 0.2.1 is an alpha release.  The debugger works: breakpoints,
 stepping, pausing, error mode, and inspecting the stack and variables
 of a paused program.  Expect rough edges; see the known limitations
 below, [NEWS](NEWS) for what is new, and [PLAN.md](PLAN.md) for its

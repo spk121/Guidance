@@ -20,6 +20,12 @@
   <url type="bugtracker">https://github.com/spk121/Guidance/issues</url>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.2.1" date="2026-12-03" type="development">
+      <description>
+        <p>Fixes, and the pages reworked in the idiom of GTK 4.  It
+        needs GTK 4.22, GLib 2.88 and Guile 3.0.11, or later.</p>
+      </description>
+    </release>
     <release version="0.2.0" date="2026-12-01" type="development">
       <description>
         <p>The first release that works as a debugger: breakpoints at
