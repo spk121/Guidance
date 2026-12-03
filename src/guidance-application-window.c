@@ -150,6 +150,9 @@ static void     handle_set_breakpoint (GSimpleAction *simple,
 static void     handle_open_program (GSimpleAction *simple,
                                      GVariant *     parameter,
                                      gpointer       user_data);
+static void     handle_show_shortcuts (GSimpleAction *simple,
+                                       GVariant *     parameter,
+                                       gpointer       user_data);
 static void     handle_about (GSimpleAction *simple,
                               GVariant *     parameter,
                               gpointer       user_data);
@@ -367,6 +370,8 @@ gdn_application_window_init (GdnApplicationWindow *self)
   add_simple_action (self, "set-breakpoint",
                      G_CALLBACK (handle_set_breakpoint));
   add_simple_action (self, "open-program", G_CALLBACK (handle_open_program));
+  add_simple_action (self, "show-shortcuts",
+                     G_CALLBACK (handle_show_shortcuts));
   add_simple_action (self, "about", G_CALLBACK (handle_about));
 
   set_actions_for_mode (self, GDN_INPUT_MODE_REPL);
@@ -741,6 +746,27 @@ handle_open_program (G_GNUC_UNUSED GSimpleAction *simple,
   g_object_unref (filters);
   g_object_unref (scheme);
   g_object_unref (all);
+}
+
+/* Shows the window that lists the keyboard shortcuts, which is made
+ * anew each time from shortcuts-window.ui and is done with when it is
+ * closed. */
+static void
+handle_show_shortcuts (G_GNUC_UNUSED GSimpleAction *simple,
+                       G_GNUC_UNUSED GVariant *     parameter,
+                       gpointer                     user_data)
+{
+  GdnApplicationWindow *self = user_data;
+  GtkBuilder *          builder;
+  GtkWindow *           window;
+
+  builder = gtk_builder_new_from_resource (
+      "/com/lonelycactus/Guidance/gtk/shortcuts-window.ui");
+  window = GTK_WINDOW (gtk_builder_get_object (builder, "shortcuts_window"));
+  gtk_window_set_transient_for (window, GTK_WINDOW (self));
+  gtk_window_present (window);
+  /* GTK holds a window until it is closed. */
+  g_object_unref (builder);
 }
 
 static void

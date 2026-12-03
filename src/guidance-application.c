@@ -53,6 +53,7 @@ set_accels (GdnApplication *app)
     { "win.process-pause", { "F6", NULL } },
     { "win.set-breakpoint", { "F9", NULL } },
     { "win.open-program", { "<Control>o", NULL } },
+    { "win.show-shortcuts", { "<Control>question", NULL } },
     { "app.quit", { "<Control>q", NULL } },
   };
 

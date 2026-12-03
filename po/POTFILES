@@ -2,5 +2,5 @@ data/com.lonelycactus.Guidance.desktop.in
 data/com.lonelycactus.Guidance.appdata.xml.in
 data/com.lonelycactus.Guidance.gschema.xml
 src/gtk/guidance-window.ui
-src/gtk/help-overlay.ui
+src/gtk/shortcuts-window.ui
 src/guidance-application-window.c

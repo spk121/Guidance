@@ -20,7 +20,7 @@
     <section>
       <item>
         <attribute name="label" translatable="yes">_Keyboard Shortcuts</attribute>
-        <attribute name="action">win.show-help-overlay</attribute>
+        <attribute name="action">win.show-shortcuts</attribute>
       </item>
       <item>
         <attribute name="label" translatable="yes">_About Guidance</attribute>
