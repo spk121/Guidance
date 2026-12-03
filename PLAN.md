@@ -1733,7 +1733,7 @@ the older ones.
       path.
 
       Fixed, with the Source page's other faults.
-- [ ] **Backtrace cells hold references in a circle.**
+- [x] **Backtrace cells hold references in a circle.**
       `create_pair` in `guidance-backtrace-view.c` gives each
       button's handler a reference to the view and to its own list
       item.  The view owns the buttons, and the list item owns its
@@ -1741,6 +1741,9 @@ the older ones.
       of, when a deep stack is followed by a shallow one, are
       leaked, widgets and all.  The handler needs no references:
       both outlive the button.
+
+      Fixed: the buttons are told of the view and the list item
+      without a reference to either.
 - [x] **The Environment page leaks a reference at every prompt, and
       shows old values.**  `update_store` in
       `guidance-environment-view.c` runs at every prompt.  For each
@@ -1753,12 +1756,17 @@ the older ones.
       Fixed, in the rework of the environment classes: an update
       replaces the rows that differ, and a category keeps its row,
       so that it stays open.
-- [ ] **A program's error port leaves its descriptor open.**  The
+- [x] **A program's error port leaves its descriptor open.**  The
       port type made in `marked_port_from_unix_input_fd`
       (`guidance-lisp.c`) has no close procedure.  A new one is
       opened when a program has closed its error port, so each such
       run leaks one descriptor.
-- [ ] **Small things allocated once and never released.**  The
+
+      Fixed: the port type has a close procedure, used also when
+      the collector finds a port that was never closed.  Seen: eleven
+      runs of a program that closes its error port leave as many
+      descriptors open as one.
+- [x] **Small things allocated once and never released.**  The
       twelve window actions (`add_simple_action`), the CSS provider,
       the selection models given to the list and column views, the
       column factories in the backtrace, trap and environment views,
@@ -1766,7 +1774,10 @@ the older ones.
       code holds after handing the object over.  Harmless singly;
       listed so that they are not mistaken for something worse in a
       leak report.
-- [ ] **Almost nothing is torn down.**  Only two of the widgets have
+
+      Fixed: each is released once it has been handed over.  The
+      history menu is released when the terminal is finalized.
+- [x] **Almost nothing is torn down.**  Only two of the widgets have
       a `dispose`, and `GdnLisp` has neither that nor `finalize`.
       The terminal's two descriptor sources, the two-second timers of
       the GC indicators, and the idle callbacks queued by the REPL
@@ -1778,6 +1789,20 @@ the older ones.
       sources after the window is gone, and the REPL thread is still
       running then.  Not seen: quitting three times while a program
       printed without pause was clean under the sanitizers.
+
+      Fixed.  Every widget built from a template has a `dispose`
+      and a `finalize`.  The terminal removes its descriptor watchers
+      and its scrolling callback; the window removes the timers of
+      its GC indicators and its handlers on the interpreter.  The
+      handles that Scheme holds each carry a reference that is never
+      dropped, so that the object is there whenever the REPL thread
+      calls with one, and the lists it reads are kept until
+      `finalize`.  What is handed to `xgtk_invoke_on_main` is not
+      run once the window has closed, only freed, and the callbacks
+      that were queued without it now go through it.  Seen: quitting
+      while a program printed without pause, while one was paused,
+      and while idle is clean under the sanitizers, with nothing
+      logged.
 
 #### Plain C mistakes
 
@@ -1912,31 +1937,48 @@ the older ones.
 
 #### The use of GTK
 
-- [ ] **A Location button, once disabled, stays so.**
+- [x] **A Location button, once disabled, stays so.**
       `location_bind` (backtrace view) disables the button of a
       frame without a source file and nothing enables it again.
       GTK uses the row again for another frame, which may have a
       file.  The tooltip is left over in the same way.  Not seen: in
       the case tried, GTK made new rows.
-- [ ] **Opened modules close whenever the module list changes.**
+
+      Fixed: the button's state and tooltip are set each time the
+      row is bound, whichever way the frame is.
+- [x] **Opened modules close whenever the module list changes.**
       `scm_update_modules_x` replaces every row with a new object,
       so the procedures listed under a module are thrown away each
       time a module is loaded.
-- [ ] **The GC indicators can go out early.**  Each collection
+
+      Fixed: a module that is listed already keeps its row.  Seen:
+      a module opened before three more are loaded is still open
+      after.
+- [x] **The GC indicators can go out early.**  Each collection
       starts a new two-second timer to hide the image; an earlier
       timer hides it while a later collection is still within its
       two seconds.  The timers also hold the window without a
       reference; see "Almost nothing is torn down".
-- [ ] **Templates are not disposed.**  None of the widgets built
+
+      Fixed: each indicator keeps one timer, started afresh at
+      each collection and removed when the window is disposed of.
+- [x] **Templates are not disposed.**  None of the widgets built
       from a template calls `gtk_widget_dispose_template`, which GTK
       asks for since 4.8.  It would also clear the pointers to child
       widgets that the items above read after the window is gone.
+
+      Fixed: all eight call `gtk_widget_dispose_template`.
 - [ ] **`GtkShortcutsWindow` is deprecated from GTK 4.18.**  It is
       fine on the versions Guidance asks for.  Noted for when the
       minimum moves.
-- [ ] **Rows set in `bind` what belongs in `setup`.**  `frame_bind`
+
+      Left as it is: there is nothing to change on the versions
+      Guidance asks for.  It belongs to the rework below.
+- [x] **Rows set in `bind` what belongs in `setup`.**  `frame_bind`
       and `name_bind` set the label's ellipsizing every time a row
       is bound, and test the label for NULL after using it.
+
+      Fixed: the ellipsizing is set in `setup`.
 
 #### Tools
 
@@ -1965,3 +2007,34 @@ loop and its buffer for line numbers.
 An error in a procedure defined at the prompt shows a frame of
 Guidance's own on the Backtrace page: `(call-with-program-ports _)`,
 at `repl.scm:282`.
+
+#### After this: a rework in GTK 4's own idiom
+
+With the items above dealt with, the C code is in clean shape, but it
+is not written as a GTK 4 program would be today.  It was begun on
+GTK 3, and its lists show it: each column of each view has three
+hand-written procedures, `setup`, `bind` and `unbind`, that copy
+values from a row's object into widgets by calling getters.
+
+The plan is to redo it in GTK 4's preferred idiom, as a piece of work
+of its own:
+
+- Give the row objects (frame, binding, trap, thread, module,
+  environment entry) properties that notify, and bind widgets to them
+  in the `.ui` files with `GtkBuilderListItemFactory`.  Most of the
+  `setup`, `bind` and `unbind` procedures go.  A row then shows a
+  changed value by itself; the Environment page, which now replaces
+  rows to do that, would no longer need to.  The properties that
+  Phase 8 removed were the first half of this, declared and never
+  installed or bound.
+- Where a cell is not just text (the buttons of the backtrace, trap
+  and module rows; text made from two fields, such as
+  "inventory.scm:10"), keep a callback in C, or give the object a
+  read-only property that is already the text.
+- Consider sorting on the columns of the Traps and Modules pages,
+  which property expressions make a few lines of markup.
+- Replace `GtkShortcutsWindow`, deprecated from GTK 4.18, when the
+  minimum version allows what replaces it.
+
+This changes nothing that an operator sees, sorting apart.  It is not
+started.
