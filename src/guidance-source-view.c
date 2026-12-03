@@ -324,29 +324,40 @@ static char *
 source_text (const char *data, gsize len)
 {
   char *coding, *text = NULL;
+  gsize text_len = 0;
 
   if (g_utf8_validate (data, len, NULL))
     return g_strndup (data, len);
   coding = declared_coding (data, len);
   if (coding != NULL)
     {
-      text = g_convert (data, len, "UTF-8", coding, NULL, NULL, NULL);
+      text = g_convert (data, len, "UTF-8", coding, NULL, &text_len, NULL);
       if (text == NULL)
         {
           /* Emacs has names with hyphens that the converter knows
            * without: latin-1 is LATIN1 to it. */
           char **parts = g_strsplit_set (coding, "-_", -1);
           char * plain = g_strjoinv ("", parts);
-          text = g_convert (data, len, "UTF-8", plain, NULL, NULL, NULL);
+          text = g_convert (data, len, "UTF-8", plain, NULL, &text_len,
+                            NULL);
           g_free (plain);
           g_strfreev (parts);
         }
     }
   g_free (coding);
-  if (text != NULL && g_utf8_validate (text, -1, NULL))
-    return text;
-  g_free (text);
-  return g_utf8_make_valid (data, len);
+  if (text == NULL)
+    return g_utf8_make_valid (data, len);
+
+  /* A conversion keeps a NUL as a NUL, which would cut the text short
+   * where it is.  The whole of what was converted is looked at, by its
+   * length, and each NUL replaced. */
+  if (!g_utf8_validate (text, text_len, NULL))
+    {
+      char *valid = g_utf8_make_valid (text, text_len);
+      g_free (text);
+      text = valid;
+    }
+  return text;
 }
 
 /* Shows LINE (1-based) and COL (0-based) of the file REL_PATH, which
