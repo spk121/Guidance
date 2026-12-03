@@ -31,7 +31,6 @@
 #include "guidance-thread-view.h"
 #include "guidance-trap-view.h"
 #include "guidance-xgtk.h"
-#include <glib-unix.h>
 #include <glib/gi18n.h>
 #include <libguile.h>
 
@@ -54,17 +53,6 @@ struct _GdnApplicationWindow
   gint input_mode;
 
   GtkStack *main_stack;
-
-  /* Toolbar */
-  GtkButton *run_button;
-  GtkButton *pause_button;
-  GtkButton *stop_button;
-  GtkButton *step_over_button;
-  GtkButton *step_over_instruction_button;
-  GtkButton *step_into_button;
-  GtkButton *step_into_instruction_button;
-  GtkButton *step_out_button;
-  GtkMenuButton *menu_button;
 
   /* Peek tab */
   GtkTextView *peek_view;
@@ -270,16 +258,6 @@ gdn_application_window_class_init (GdnApplicationWindowClass *klass)
 #define BIND(x)                                                                \
   gtk_widget_class_bind_template_child (widget_class, GdnApplicationWindow, x)
 
-  BIND (run_button);
-  BIND (pause_button);
-  BIND (stop_button);
-  BIND (step_over_button);
-  BIND (step_over_instruction_button);
-  BIND (step_into_button);
-  BIND (step_into_instruction_button);
-  BIND (step_out_button);
-  BIND (menu_button);
-
   BIND (main_stack);
   BIND (peek_view);
   BIND (terminal_view);
@@ -368,8 +346,6 @@ gdn_application_window_init (GdnApplicationWindow *self)
 static gboolean
 clear_gc (gpointer user_data)
 {
-  g_assert_cmpstr (G_OBJECT_TYPE_NAME (user_data), ==, "GdnApplicationWindow");
-
   GdnApplicationWindow *self = user_data;
 
   self->gc_timeout = 0;
@@ -378,11 +354,8 @@ clear_gc (gpointer user_data)
 }
 
 static void
-handle_after_gc (GdnLisp *lisp, gpointer user_data)
+handle_after_gc (G_GNUC_UNUSED GdnLisp *lisp, gpointer user_data)
 {
-  g_assert_cmpstr (G_OBJECT_TYPE_NAME (lisp), ==, "GdnLisp");
-  g_assert_cmpstr (G_OBJECT_TYPE_NAME (user_data), ==, "GdnApplicationWindow");
-
   GdnApplicationWindow *self = user_data;
 
   /* The image shows for two seconds after the latest collection: a
@@ -396,8 +369,6 @@ handle_after_gc (GdnLisp *lisp, gpointer user_data)
 static gboolean
 clear_sweep (gpointer user_data)
 {
-  g_assert_cmpstr (G_OBJECT_TYPE_NAME (user_data), ==, "GdnApplicationWindow");
-
   GdnApplicationWindow *self = user_data;
 
   self->sweep_timeout = 0;
@@ -406,11 +377,8 @@ clear_sweep (gpointer user_data)
 }
 
 static void
-handle_after_sweep (GdnLisp *lisp, gpointer user_data)
+handle_after_sweep (G_GNUC_UNUSED GdnLisp *lisp, gpointer user_data)
 {
-  g_assert_cmpstr (G_OBJECT_TYPE_NAME (lisp), ==, "GdnLisp");
-  g_assert_cmpstr (G_OBJECT_TYPE_NAME (user_data), ==, "GdnApplicationWindow");
-
   GdnApplicationWindow *self = user_data;
 
   gtk_widget_set_visible (GTK_WIDGET (self->sweep_image), TRUE);
@@ -425,8 +393,6 @@ handle_backtrace_view_location (G_GNUC_UNUSED GdnBacktraceView *btview,
                                 int                             col,
                                 gpointer                        user_data)
 {
-  g_assert_cmpstr (G_OBJECT_TYPE_NAME (user_data), ==, "GdnApplicationWindow");
-
   GdnApplicationWindow *self = user_data;
   gdn_source_view_show_location (self->source_view, filename, line, col);
   show_page (self, "source");

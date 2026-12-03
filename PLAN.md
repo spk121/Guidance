@@ -2301,15 +2301,28 @@ Quit while a program loops ends Guidance in about 140 ms, status 0.
 
       Fixed: `startup` loads the style sheet.  It has no handler for
       faults: GTK reports them itself, as warnings.
-- [ ] **The window's actions are made one at a time**, thirteen of
+- [x] **The window's actions are made one at a time**, thirteen of
       them, by a helper; a table of `GActionEntry` is the usual
       form.
-- [ ] **Dead weight in the window.**  Nine template children are
+
+      Fixed: they are a table, added with one call.  The action
+      `process-continue`, which nothing named, is gone; Run
+      continues a paused program.
+- [x] **Dead weight in the window.**  Nine template children are
       bound and never used; the markup has ids that nothing refers
       to, and a title label that repeats the window's title;
       `<glib-unix.h>` is included in two files that use nothing
       from it; and handlers check their arguments by comparing the
       names of types as strings.
+
+
+      Fixed: all removed.  The toolbar's buttons never needed the
+      fields: each names its action in the markup, and now has its
+      icon and tooltip as properties of its own, where some had the
+      tooltip on the image inside.  The window has a title, and the
+      header bar shows it.  Seen: each of the eight buttons, clicked,
+      does what it says; the menu opens, with Open Program, Keyboard
+      Shortcuts, About and Quit.
 
 Left as it is: the window makes the Lisp object and starts the REPL.
 That is the application's work too, and a second window would start
