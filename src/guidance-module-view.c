@@ -336,8 +336,91 @@ procedures_p (SCM procs)
   return TRUE;
 }
 
+typedef struct
+{
+  GdnModuleView *view;
+  GPtrArray *    modules; /* of GdnModuleInfo, the whole new list */
+} ModuleUpdate;
+
+static void
+module_update_free (gpointer data)
+{
+  ModuleUpdate *u = data;
+  g_object_unref (u->view);
+  g_ptr_array_unref (u->modules);
+  g_free (u);
+}
+
+/* GTK THREAD: Makes the list of modules that of the update.
+ *
+ * A module that is listed already keeps its row.  The list used to be
+ * replaced whole, with a new row for every module, each time one was
+ * loaded; a module that the operator had opened then closed, and the
+ * procedures under it were thrown away.  Only the rows between the
+ * first and the last that differ are changed. */
+static gboolean
+apply_module_update (gpointer data)
+{
+  ModuleUpdate *u = data;
+  GListStore *  store = u->view->store;
+  GListModel *  model = G_LIST_MODEL (store);
+  guint         n_old = g_list_model_get_n_items (model);
+  guint         n_new = u->modules->len;
+  GHashTable *  listed = g_hash_table_new_full (g_str_hash, g_str_equal, NULL,
+                                                g_object_unref);
+  guint         head = 0, tail = 0;
+
+  /* In place of each new row for a module that is listed, with the
+   * same file, the row that it has. */
+  for (guint i = 0; i < n_old; i++)
+    {
+      GdnModuleInfo *info = g_list_model_get_item (model, i);
+      g_hash_table_insert (listed,
+                           (gpointer) gdn_module_info_get_module_name (info),
+                           info);
+    }
+  for (guint i = 0; i < n_new; i++)
+    {
+      GdnModuleInfo *fresh = u->modules->pdata[i];
+      GdnModuleInfo *old = g_hash_table_lookup (
+          listed, gdn_module_info_get_module_name (fresh));
+      if (old != NULL
+          && g_strcmp0 (gdn_module_info_get_file (old),
+                        gdn_module_info_get_file (fresh))
+                 == 0)
+        {
+          u->modules->pdata[i] = g_object_ref (old);
+          g_object_unref (fresh);
+        }
+    }
+
+  while (head < n_old && head < n_new)
+    {
+      GdnModuleInfo *old = g_list_model_get_item (model, head);
+      gboolean       same = old == u->modules->pdata[head];
+      g_object_unref (old);
+      if (!same)
+        break;
+      head++;
+    }
+  while (tail < n_old - head && tail < n_new - head)
+    {
+      GdnModuleInfo *old = g_list_model_get_item (model, n_old - 1 - tail);
+      gboolean       same = old == u->modules->pdata[n_new - 1 - tail];
+      g_object_unref (old);
+      if (!same)
+        break;
+      tail++;
+    }
+  if (head + tail < n_old || head + tail < n_new)
+    g_list_store_splice (store, head, n_old - head - tail,
+                         u->modules->pdata + head, n_new - head - tail);
+  g_hash_table_unref (listed);
+  return G_SOURCE_REMOVE;
+}
+
 /* GUILE THREAD: (gdn-update-modules! view modules), where MODULES is a
- * vector of #(NAME FILE).  Replaces the module list. */
+ * vector of #(NAME FILE): the whole list of modules, as it now is. */
 static SCM
 scm_update_modules_x (SCM s_self, SCM modules)
 {
@@ -360,7 +443,10 @@ scm_update_modules_x (SCM s_self, SCM modules)
       free (name);
       free (file);
     }
-  xgtk_list_store_replace_all_on_main (self->store, items);
+  ModuleUpdate *u = g_new0 (ModuleUpdate, 1);
+  u->view = g_object_ref (self);
+  u->modules = items;
+  xgtk_invoke_on_main (apply_module_update, u, module_update_free);
   return SCM_UNSPECIFIED;
 }
 
