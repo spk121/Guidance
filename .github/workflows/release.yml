@@ -59,8 +59,10 @@ jobs:
       # 0.2.1 and whose NEWS has an entry for it.  The entry becomes
       # the release's notes, with each paragraph on one line, since
       # GitHub breaks the lines of a release's notes where they break.
-      # A release that NEWS calls an alpha, a
-      # beta or a candidate is marked as a pre-release.
+      #
+      # The release is named after its tag, as the earlier ones are,
+      # and is an ordinary release whatever NEWS calls it: GitHub
+      # leaves a pre-release out of "Releases" on the project's page.
       - name: Check the version, and take the notes from NEWS
         id: notes
         run: |
@@ -81,11 +83,6 @@ jobs:
             echo "::error::NEWS has no entry for $version"
             exit 1
           }
-          if grep -Eiq 'alpha|beta|candidate' heading.txt; then
-            echo "prerelease=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "prerelease=false" >> "$GITHUB_OUTPUT"
-          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           cat heading.txt notes.md
 
@@ -164,8 +161,7 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ env.TAG }}
-          name: Guidance ${{ steps.notes.outputs.version }}
+          name: ${{ env.TAG }}
           body_path: notes.md
-          prerelease: ${{ steps.notes.outputs.prerelease }}
           fail_on_unmatched_files: true
           files: ${{ steps.assets.outputs.files }}
