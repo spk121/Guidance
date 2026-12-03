@@ -2281,7 +2281,7 @@ Quit while a program loops ends Guidance in about 140 ms, status 0.
       Guidance in about 110 ms with status 0.  A program that
       installs a handler of its own for either takes it over, which
       is its right.
-- [ ] **The application is an empty class, set up from outside.**
+- [x] **The application is an empty class, set up from outside.**
       `activate` and `command-line` are connected as signals where
       the class's own `startup` and `activate` would do; the keys
       are given to the actions at every activation; the Quit action
@@ -2289,9 +2289,18 @@ Quit while a program loops ends Guidance in about 140 ms, status 0.
       `G_APPLICATION_HANDLES_COMMAND_LINE` is set although
       GApplication is given no arguments.  The window's size is in
       its markup and again, different, where it is made.
-- [ ] **The window does the application's work.**  Its `init` loads
+
+      Fixed: the class has its own `startup`, `activate` and
+      `shutdown`.  The Quit action, in a table of `GActionEntry`,
+      the keys, and the watches for the two signals are set up once
+      in `startup`; the flag is gone, and `gdn_application_new` is
+      one call.  The window's size is in its markup only.
+- [x] **The window does the application's work.**  Its `init` loads
       the style sheet for the whole display.  A fault in the style
       sheet stops Guidance with `g_error`.
+
+      Fixed: `startup` loads the style sheet.  It has no handler for
+      faults: GTK reports them itself, as warnings.
 - [ ] **The window's actions are made one at a time**, thirteen of
       them, by a helper; a table of `GActionEntry` is the usual
       form.

@@ -106,10 +106,6 @@ static SCM scm_trap_sym = SCM_BOOL_F;
 static SCM gdn_application_window_to_scm (GdnApplicationWindow *self);
 static SCM scm_set_input_mode_x (SCM s_appwin, SCM s_mode);
 
-static void     handle_css_parsing_error (GtkCssProvider *provider,
-                                          GtkCssSection * section,
-                                          GError *        error,
-                                          gpointer        user_data);
 static void     handle_after_gc (GdnLisp *lisp, gpointer user_data);
 static void     handle_after_sweep (GdnLisp *lisp, gpointer user_data);
 static void     handle_module_view_trap (GdnModuleView *view,
@@ -331,18 +327,6 @@ gdn_application_window_init (GdnApplicationWindow *self)
 {
   gtk_widget_init_template (GTK_WIDGET (self));
 
-  /* Style and fashion */
-  GtkCssProvider *provider = gtk_css_provider_new ();
-  g_signal_connect (provider, "parsing-error",
-                    G_CALLBACK (handle_css_parsing_error), NULL);
-  gtk_css_provider_load_from_resource (
-      provider, "/com/lonelycactus/Guidance/gtk/guidance-window.css");
-  gtk_style_context_add_provider_for_display (
-      gdk_display_get_default (), GTK_STYLE_PROVIDER (provider),
-      GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
-  /* The display holds it now. */
-  g_object_unref (provider);
-
   self->lisp = g_object_new (GDN_LISP_TYPE, NULL);
 
   gdn_terminal_view_connect_ports (self->terminal_view,
@@ -385,19 +369,6 @@ gdn_application_window_init (GdnApplicationWindow *self)
 // SIGNAL HANDLERS
 ////////////////////////////////////////////////////////////////
 
-
-static void
-handle_css_parsing_error (GtkCssProvider *provider,
-                          GtkCssSection * section,
-                          GError *        error,
-                          gpointer        user_data)
-{
-  g_assert (provider != NULL);
-  g_assert (section != NULL);
-  g_assert (user_data == NULL);
-
-  g_error ("CSS parsing error: %s", error->message);
-}
 
 static gboolean
 clear_gc (gpointer user_data)

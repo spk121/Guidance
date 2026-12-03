@@ -25,45 +25,166 @@
 struct _GdnApplication
 {
   GtkApplication parent_instance;
+
+  /* The watches for SIGINT and SIGTERM. */
+  guint interrupt_source;
+  guint terminate_source;
 };
 
 G_DEFINE_TYPE (GdnApplication, gdn_application, GTK_TYPE_APPLICATION)
 
-static void
-gdn_application_init (G_GNUC_UNUSED GdnApplication *app)
-{
-}
+////////////////////////////////////////////////////////////////
+// DECLARATIONS
+////////////////////////////////////////////////////////////////
 
-static void
-gdn_application_class_init (G_GNUC_UNUSED GdnApplicationClass *klass)
-{
-}
+static void     handle_quit (GSimpleAction *action,
+                             GVariant *     parameter,
+                             gpointer       user_data);
+static gboolean handle_unix_signal (gpointer user_data);
+static void     quit (GtkApplication *app);
 
-static void
-set_accels (GdnApplication *app)
-{
-  static const struct
-  {
-    const char *action;
-    const char *accels[2];
-  } accels[] = {
-    { "win.process-run", { "F5", NULL } },
-    { "win.process-stop", { "<Shift>F5", NULL } },
-    { "win.step-over", { "F10", NULL } },
-    { "win.step-into", { "F11", NULL } },
-    { "win.step-out", { "<Shift>F11", NULL } },
-    { "win.process-pause", { "F6", NULL } },
-    { "win.set-breakpoint", { "F9", NULL } },
-    { "win.open-program", { "<Control>o", NULL } },
-    { "win.show-shortcuts", { "<Control>question", NULL } },
-    { "app.quit", { "<Control>q", NULL } },
-  };
+/* The application's actions.  The window has its own, in
+ * guidance-application-window.c. */
+static const GActionEntry app_actions[] = {
+  { .name = "quit", .activate = handle_quit },
+};
 
+/* The keys of the actions, the window's as well.  The window that
+ * lists them, shortcuts-window.ui, must be kept like this. */
+static const struct
+{
+  const char *action;
+  const char *accels[2];
+} accels[] = {
+  { "win.process-run", { "F5", NULL } },
+  { "win.process-stop", { "<Shift>F5", NULL } },
+  { "win.step-over", { "F10", NULL } },
+  { "win.step-into", { "F11", NULL } },
+  { "win.step-out", { "<Shift>F11", NULL } },
+  { "win.process-pause", { "F6", NULL } },
+  { "win.set-breakpoint", { "F9", NULL } },
+  { "win.open-program", { "<Control>o", NULL } },
+  { "win.show-shortcuts", { "<Control>question", NULL } },
+  { "app.quit", { "<Control>q", NULL } },
+};
+
+////////////////////////////////////////////////////////////////
+// INITIALIZATION
+////////////////////////////////////////////////////////////////
+
+/* Once, when the application starts: what belongs to the application
+ * and not to a window. */
+static void
+gdn_application_startup (GApplication *application)
+{
+  GdnApplication *self = GDN_APPLICATION (application);
+  GtkCssProvider *provider;
+
+  G_APPLICATION_CLASS (gdn_application_parent_class)->startup (application);
+
+  g_action_map_add_action_entries (G_ACTION_MAP (self), app_actions,
+                                   G_N_ELEMENTS (app_actions), self);
   for (gsize i = 0; i < G_N_ELEMENTS (accels); i++)
-    gtk_application_set_accels_for_action (GTK_APPLICATION (app),
+    gtk_application_set_accels_for_action (GTK_APPLICATION (self),
                                            accels[i].action,
                                            accels[i].accels);
+
+  /* The style sheet, for the whole display.  GTK reports a fault in
+   * it as a warning. */
+  provider = gtk_css_provider_new ();
+  gtk_css_provider_load_from_resource (
+      provider, "/com/lonelycactus/Guidance/gtk/guidance-window.css");
+  gtk_style_context_add_provider_for_display (
+      gdk_display_get_default (), GTK_STYLE_PROVIDER (provider),
+      GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+  /* The display holds it now. */
+  g_object_unref (provider);
+
+  /* An interrupt (Ctrl+C in the terminal that Guidance was started
+   * from) or a request to terminate quits as the Quit action does. */
+  self->interrupt_source = g_unix_signal_add (SIGINT, handle_unix_signal, self);
+  self->terminate_source =
+      g_unix_signal_add (SIGTERM, handle_unix_signal, self);
 }
+
+/* Shows the window, making it the first time.  There is only ever
+ * one: it starts the REPL. */
+static void
+gdn_application_activate (GApplication *application)
+{
+  GtkWindow *window;
+
+  window = gtk_application_get_active_window (GTK_APPLICATION (application));
+  if (window == NULL)
+    window = g_object_new (GDN_TYPE_APPLICATION_WINDOW, "application",
+                           application, NULL);
+  gtk_window_present (window);
+  gdn_application_window_focus_entry (GDN_APPLICATION_WINDOW (window));
+}
+
+static void
+gdn_application_shutdown (GApplication *application)
+{
+  GdnApplication *self = GDN_APPLICATION (application);
+
+  g_clear_handle_id (&self->interrupt_source, g_source_remove);
+  g_clear_handle_id (&self->terminate_source, g_source_remove);
+  G_APPLICATION_CLASS (gdn_application_parent_class)->shutdown (application);
+}
+
+static void
+gdn_application_class_init (GdnApplicationClass *klass)
+{
+  GApplicationClass *application_class = G_APPLICATION_CLASS (klass);
+
+  application_class->startup = gdn_application_startup;
+  application_class->activate = gdn_application_activate;
+  application_class->shutdown = gdn_application_shutdown;
+}
+
+static void
+gdn_application_init (G_GNUC_UNUSED GdnApplication *self)
+{
+}
+
+/* The command line is Guile's, parsed in Scheme, and GApplication is
+ * given none of it: see main.c.  So the application neither handles a
+ * command line nor is unique: each Guidance is its own process, with
+ * its own program. */
+GdnApplication *
+gdn_application_new (void)
+{
+  g_set_application_name ("Guidance");
+  return g_object_new (GDN_TYPE_APPLICATION,
+                       "application-id", "com.lonelycactus.Guidance",
+                       "flags", G_APPLICATION_NON_UNIQUE,
+                       NULL);
+}
+
+////////////////////////////////////////////////////////////////
+// SIGNAL HANDLERS
+////////////////////////////////////////////////////////////////
+
+static void
+handle_quit (G_GNUC_UNUSED GSimpleAction *action,
+             G_GNUC_UNUSED GVariant *     parameter,
+             gpointer                     user_data)
+{
+  quit (GTK_APPLICATION (user_data));
+}
+
+/* GLib calls this from the main loop, not from the signal's handler,
+ * so it may do anything. */
+static gboolean
+handle_unix_signal (gpointer user_data)
+{
+  quit (GTK_APPLICATION (user_data));
+  return G_SOURCE_CONTINUE;
+}
+
+////////////////////////////////////////////////////////////////
+// HELPER FUNCTIONS
+////////////////////////////////////////////////////////////////
 
 /* Quit ends Guidance, and the program it is running, as closing the
  * window does. */
@@ -80,78 +201,4 @@ quit (GtkApplication *app)
     gtk_window_destroy (GTK_WINDOW (window->data));
   g_list_free (windows);
   g_application_quit (G_APPLICATION (app));
-}
-
-static void
-handle_quit (G_GNUC_UNUSED GSimpleAction *action,
-             G_GNUC_UNUSED GVariant *     parameter,
-             gpointer                     user_data)
-{
-  quit (GTK_APPLICATION (user_data));
-}
-
-/* An interrupt (Ctrl+C in the terminal that Guidance was started
- * from) or a request to terminate quits as the Quit action does.
- * GLib calls this from the main loop, not from the signal's handler,
- * so it may do anything. */
-static gboolean
-handle_unix_signal (gpointer user_data)
-{
-  quit (GTK_APPLICATION (user_data));
-  return G_SOURCE_CONTINUE;
-}
-
-/* The app's "activate" signal handler */
-static void
-on_activate (GdnApplication *app)
-{
-  GtkWindow *window;
-
-  /* Get the current window or create one if necessary. */
-  window = gtk_application_get_active_window (GTK_APPLICATION (app));
-  set_accels (app);
-  if (window == NULL)
-    window = g_object_new (GDN_TYPE_APPLICATION_WINDOW, "application", app,
-                           "default-width", 1000, "default-height", 650, NULL);
-  gtk_window_present (window);
-  gdn_application_window_focus_entry (GDN_APPLICATION_WINDOW (window));
-}
-
-static int
-on_command_line (GdnApplication *app,
-                 G_GNUC_UNUSED GApplicationCommandLine *command_line,
-                 G_GNUC_UNUSED gpointer                 user_data)
-{
-  /* All the command-line argument handling is for Guile, not for the
-     GTK app. */
-  on_activate (app);
-  return 0;
-}
-
-GdnApplication *
-gdn_application_new (void)
-{
-  GObject *       gobj;
-  GdnApplication *app;
-  unsigned        flags;
-
-  g_set_application_name ("Guidance");
-  flags = G_APPLICATION_NON_UNIQUE | G_APPLICATION_HANDLES_COMMAND_LINE;
-  gobj = g_object_new (gdn_application_get_type (), "application-id",
-                       "com.lonelycactus.Guidance", "flags", flags, NULL);
-  app = GDN_APPLICATION (gobj);
-  g_signal_connect_data ((gpointer) app, "activate", G_CALLBACK (on_activate),
-                         NULL, NULL, 0);
-  g_signal_connect_data ((gpointer) app, "command-line",
-                         G_CALLBACK (on_command_line), NULL, NULL, 0);
-
-  GSimpleAction *quit = g_simple_action_new ("quit", NULL);
-  g_signal_connect (quit, "activate", G_CALLBACK (handle_quit), app);
-  g_action_map_add_action (G_ACTION_MAP (app), G_ACTION (quit));
-  g_object_unref (quit);
-
-  g_unix_signal_add (SIGINT, handle_unix_signal, app);
-  g_unix_signal_add (SIGTERM, handle_unix_signal, app);
-
-  return app;
 }
