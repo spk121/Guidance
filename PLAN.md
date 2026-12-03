@@ -2450,9 +2450,12 @@ What goes wrong and is survived:
       exception is shown as it is, each argument written on its own:
       `Uncaught exception misc: ("who" "bad ~a ~a" (1) #f)`. An argument
       that cannot be printed is shown as that, and the rest are kept.
-- [ ] **Two rows of the Environment page are in the wrong unit.**
+- [x] **Two rows of the Environment page are in the wrong unit.**
       "CPU CU Time" and "CPU CS Time" are not divided by
       `internal-time-units-per-second`, as the rows beside them are.
+
+      Fixed: both are divided as the others are.  There is no test: with
+      no child processes to wait for, both are 0 either way.
 
 Seen to be right: circular lists as locals, peeks and results;
 `_pk_` with no arguments and from another thread; `_break_` with
