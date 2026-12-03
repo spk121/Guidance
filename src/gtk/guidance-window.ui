@@ -319,10 +319,7 @@
                             <property name="name">threads</property>
                             <property name="title">Threads</property>
                             <property name="child">
-                              <object class="GtkScrolledWindow" id="thread_window">
-                                <property name="hexpand">True</property>
-                                <property name="vexpand">True</property>
-                              </object>
+                              <object class="GdnThreadView" id="thread_view"/>
                             </property>
                           </object>
                         </child>

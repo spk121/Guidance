@@ -75,8 +75,7 @@ struct _GdnApplicationWindow
   GdnTerminalView *terminal_view;
 
   /* Threads tab */
-  GtkScrolledWindow *thread_window;
-  GdnThreadView *    thread_view;
+  GdnThreadView *thread_view;
 
   /* Traps tab */
   GtkScrolledWindow *trap_window;
@@ -261,6 +260,12 @@ gdn_application_window_class_init (GdnApplicationWindowClass *klass)
   G_OBJECT_CLASS (klass)->dispose = gdn_application_window_dispose;
   G_OBJECT_CLASS (klass)->finalize = gdn_application_window_finalize;
 
+  /* The pages that guidance-window.ui names as widgets of their own
+   * types, which must be known before it is read.  The others are
+   * still made in gdn_application_window_init and put in place by
+   * hand; each moves here as it is reworked. */
+  g_type_ensure (GDN_TYPE_THREAD_VIEW);
+
   gtk_widget_class_set_template_from_resource (
       widget_class, "/com/lonelycactus/Guidance/gtk/guidance-window.ui");
 
@@ -281,7 +286,7 @@ gdn_application_window_class_init (GdnApplicationWindowClass *klass)
   BIND (peek_view);
   BIND (peek_clear_button);
   BIND (terminal_box);
-  BIND (thread_window);
+  BIND (thread_view);
   BIND (trap_window);
   BIND (module_window);
   BIND (environment_window);
@@ -336,10 +341,6 @@ gdn_application_window_init (GdnApplicationWindow *self)
   self->lisp = g_object_new (GDN_LISP_TYPE, NULL);
 
   /* All the pages */
-  self->thread_view = g_object_new (GDN_TYPE_THREAD_VIEW, NULL);
-  gtk_scrolled_window_set_child (GTK_SCROLLED_WINDOW (self->thread_window),
-                                 GTK_WIDGET (self->thread_view));
-
   self->terminal_view = g_object_new (GDN_TYPE_TERMINAL_VIEW, NULL);
   gtk_box_append (self->terminal_box, GTK_WIDGET (self->terminal_view));
   gdn_terminal_view_connect_ports (self->terminal_view,
