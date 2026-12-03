@@ -69,7 +69,17 @@ handle_quit (G_GNUC_UNUSED GSimpleAction *action,
              G_GNUC_UNUSED GVariant *     parameter,
              gpointer                     user_data)
 {
-  g_application_quit (G_APPLICATION (user_data));
+  GtkApplication *app = GTK_APPLICATION (user_data);
+  GList *         windows = g_list_copy (gtk_application_get_windows (app));
+
+  /* The window is destroyed first, as it is when it is closed, so that
+   * it is disposed of either way: its timers and watchers removed, and
+   * what the REPL thread asks of it from then on dropped.  Quitting
+   * alone leaves the window as it is until the process ends. */
+  for (GList *window = windows; window != NULL; window = window->next)
+    gtk_window_destroy (GTK_WINDOW (window->data));
+  g_list_free (windows);
+  g_application_quit (G_APPLICATION (app));
 }
 
 /* The app's "activate" signal handler */
