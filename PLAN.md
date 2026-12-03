@@ -1,13 +1,228 @@
-Guidance: Plan to Completion
-============================
+Guidance: Plan
+==============
+
+Status at version 0.2.1, 2026-12-03.  Guidance works as a debugger
+for Guile programs: breakpoints at lines and procedures, stepping,
+Pause, error mode, and the stack and variables of a paused program.
+It is built and tested on Ubuntu 26.04, with GTK 4.22, GLib 2.88 and
+Guile 3.0.11; a clean build has no warnings, and `meson test` passes
+5 of 5, plain and under ASan and UBSan.
+
+This document has two parts.  First, what is open: the decisions
+that stand, the faults that are known and not fixed, the limits, and
+what might be done next.  Then, under "Completed, Old, and
+Historical Planning Information", everything that was planned and
+done to get here, kept as it was written.
+
+## Decisions
+
+Assumed; revisit if needed.
+
+1. Keep the current architecture: Guile runs on a worker thread in the
+   same process, talking to GTK over PTYs.
+2. Minimum versions: GTK >= 4.22, GLib >= 2.88, Guile >= 3.0.11:
+   what Ubuntu 26.04 has.  Everything is baselined to that.  (They
+   were GTK 4.10 and Guile 3.0.9 until Phase 8; see there.)
+3. Procedure breakpoints are supported for compiled code; loaded files
+   are auto-compiled.
+
+## Known faults, not fixed
+
+Each was seen on one of the small programs of `tests/review/`, named
+in the item.  The story of how they were found, and of their
+neighbours that were fixed, is in Phase 7 below.
+
+### What is shown while paused
+
+- [ ] **Variables of an enclosing procedure cannot be seen.**  At the
+      `_break_` inside the counter of `h-closure.scm`, `count` is not
+      listed and is unbound in expressions.  The list shows only
+      `closure`, the procedure itself, as an "argument".
+
+      Unchanged at the low optimization level, except that `closure`
+      is no longer listed.
+
+      Not to be fixed in Guidance.  The values are in the procedure
+      object, but Guile records no names for them.  A fix was
+      written that worked the names out again, by reading the source
+      file, expanding it as the compiler did, and asking the
+      compiler's own analysis; it worked, and was taken out.  A
+      debugger should present the stack as it is.  Rebuilding what
+      the compiler did not record is heroics, and it leaned on
+      procedures of the compiler that are not documented.  If Guile
+      is to offer more here, that is for Guile itself to do, with an
+      equivalent of gcc's `-g3`.  Until then Guidance shows what the
+      frames hold, even where that is hard to interpret.  The README
+      lists this among the limits.
+- [ ] **A variable that the program assigns to is not listed.**
+      Found while writing the README, not in the first review.  In
+      `(define (count-up n) (let ((seen 0)) (set! seen (+ seen n))
+      (set! n 9) (_break_) ...))` the frame is `(count-up _)` with
+      no variables: neither `seen` nor `n`.  The compiler keeps an
+      assigned variable in a box, which it puts in the variable's
+      own place, and Guile takes that store to end the variable, as
+      it does the store of a default for an optional parameter.
+      Not fixed: reading every named variable's place, as is done
+      for optional and keyword parameters, would need more care
+      than those did, since a place can be used again by another
+      variable once a `let` is left.  The README says that such
+      variables are not listed.
+
+### Where it pauses, and what it says
+
+- [ ] **`_break_` as the last thing in a procedure reports the
+      caller's line.**  `i-tail.scm` has `(_break_)` on line 7, at
+      the end of `last-thing`; Guidance says "Break at
+      i-tail.scm:9", the line of `(last-thing)`.  The call is a tail
+      call, so the procedure's frame is gone when `_break_` looks
+      for its caller.
+- [ ] **`_pk_` as the last thing in a procedure reports the wrong
+      line, or none.**  In `e-peek.scm`, `(define (f x) (_pk_ x))` on
+      line 2 is logged as "e-peek.scm:3", where `f` is called.  A
+      `_pk_` that ends a lambda called by `map` or `for-each` is
+      logged with no location (`d-map.scm`, `e-peek.scm`).
+- [ ] **A line breakpoint in a loop pauses twice in one pass.**  A
+      breakpoint on line 7 of `c-loop.scm`, whose loop runs three
+      times, paused four times: twice between the second and third
+      `_pk_`.
+- [ ] **Stepping onto a `_break_` line, then stepping, pauses there
+      again.**  "Step to o-nonl.scm:7", then "Break at
+      o-nonl.scm:7".  The same in `k-toplevel.scm`.
+- [ ] **Step Over a line that recurses very deeply is slow.**  While
+      the procedure that the stepped frame called is running, the
+      return hook remains, so the cost grows with the square of the
+      depth.  Step Over a `map` of 30,000 elements takes 2.3 s; of
+      300,000, it had not finished after 150 s.  See Phase 6 below.
+
+## Limits, documented rather than fixed
+
+- Procedure traps on interpreted procedures, such as one made with
+  `eval`, work but report their location as `eval.scm:333`.
+- A file with a read error is run by the interpreter up to the error,
+  so its earlier forms take effect and its breakpoints do not.
+- `(primitive-exit)` ends Guidance itself.  `(exit)` and `(quit)` end
+  only the program, as intended.
+- Input typed before the program asks for it is kept, as on a
+  terminal.  So is input left over from a program that was stopped,
+  which the next program then reads.
+- Guidance cannot be built on Ubuntu 24.04, since version 0.2.1: it
+  needs GTK 4.22, GLib 2.88 and Guile 3.0.11.
+
+## Concerns that stand
+
+Noticed along the way.  None is a fault; each is something that
+could become one, or that deserves a decision.
+
+- **The GUI test depends on timing.**  It waits for text in the
+  transcript.  Two failures while writing it were the test's fault,
+  not Guidance's: text from another stream landing in the middle of
+  a line it counted, and a key sent the instant a message appeared.
+  Both are dealt with, but the pattern invites more.  It also drives
+  a window with no window manager, where only the window under the
+  pointer gets keys, and it cannot work a file dialog.
+- **Libraries keep their optimized names.**  Only what Guidance
+  compiles itself is compiled for debugging.  Modules that are
+  installed already compiled, or found through `-C`, are used as
+  they are, so their variables can still show as `tmp`.
+- **Debugged code is not the code that ships.**  With four
+  optimizations off, a program runs a little differently under
+  Guidance than under Guile: slower, and without the inlining that
+  could hide or cause a fault.
+- **Guidance's cache is never cleaned.**  `~/.cache/guidance` grows
+  as Guile's own cache does.
+- **Standard input is non-blocking, and port procedures are
+  replaced.**  `install-suspendable-ports!` changes `read-char`,
+  `read-line`, `put-string` and the like for the whole process, to
+  Guile's versions written in Scheme.  A program that reads file
+  descriptor 0 itself, or passes it to a library, gets Guidance's
+  own standard input, not the Terminal's; one that reads the port's
+  descriptor without Guile's port procedures can see "would block".
+- **The "documented API only" rule has exceptions now.**  The
+  optimization keywords (`#:partial-eval?` and the rest) are listed
+  by `guild compile -O help` but not in the manual.  The tests call
+  `set-module-declarative?!`.  Guidance already used
+  `vm-add-apply-hook!` and `module-submodules`, and now also the
+  return and abort hooks, and `frame-num-locals`, which `(system vm
+  frame)` does not export.
+- **Programs run in a module that is not declarative.**  `main` sets
+  `user-modules-declarative?` to false, with a comment that doubts
+  it.  It is why procedures are not inlined across definitions and
+  why procedure breakpoints by name work.  It deserves a decision
+  and a line in the README.
+- **Pause in library code.**  Pause looks at most 100 frames out
+  for a frame of the program, and otherwise says "The program could
+  not be paused here."  Not tried against deep library recursion.
+- **The window starts the REPL.**  The window makes the Lisp object
+  and starts the REPL, which is the application's work, and a second
+  window would start a second REPL.  Only one window is ever made.
+- **Some exports of `(gdn lib)` do not check their arguments.**
+  `code-extent`, `ip-in-ranges?` and the like fail with the error of
+  whichever primitive first meets a wrong argument.  Only `(gdn
+  repl)` calls them, with what Guile has just given it.
+
+## Ideas, not started
+
+- A menu or dialog that sets the optimization options, level and
+  the separate passes, for an operator who wants to debug the
+  program as Guile would compile it.  The cache's name would then
+  have to follow the options chosen.
+- A way in the window to set the REPL's verbosity.
+  `*repl-verbosity*` is 1, and nothing changes it yet.
+- Sorting on the Traps and Modules pages.  It is a few lines of
+  markup now, if it is wanted.
+
+## What should drive the next changes
+
+With the fixes above, this is taken as the baseline for what using
+Guidance is like.  It will feel rough to someone used to GDB: a
+variable appears a line late, one that the program assigns to is not
+listed, a tail call takes away the frame that was wanted.  Most of
+that is how Guile's VM and compiler are, and Guidance shows it
+honestly rather than covering it; the README says what to expect.
+
+The faults listed above are not to be worked through as a list.
+Each came from asking whether the debugger shows some feature of the
+language properly, on a program that was correct.  That is a
+question for the author of a debugger.  Nobody opens one on code
+that works.
+
+Changes from here should come from understanding the use: what can
+Guidance do to help someone understand code that is not doing what
+they expect?  One way to find out:
+
+- Write small programs with a real fault in each, of the kinds
+  people make in Scheme: an off-by-one in a named `let`; the wrong
+  clause of a `cond` taken; a variable shadowed or misspelled; a
+  mutation that happens at the wrong time; an error raised deep
+  inside `map` or a library; a wrong value returned from several
+  calls up.
+- For each, start from "the output is wrong" and find the cause with
+  Guidance.  Note how many steps it takes, and where the tool leaves
+  the operator guessing.
+- Let that decide what is done next.  It will show which of the open
+  items matter in use and which never come up, and may show needs
+  that are on no list: seeing what changed between two pauses, say,
+  or getting from an error to the line that caused it rather than
+  the line that raised it.
+
+The first two ideas listed above wait on the same test, of whether
+they would help: a dialog to set the optimization options, and a
+setting in the window for the REPL's verbosity.
+
+## Completed, Old, and Historical Planning Information
+
+What follows is the plan as it was written and carried out, from the
+first assessment of 2026-11-22 to version 0.2.1.  It is a record:
+the versions, line numbers and counts in it are those of the day.
+Every item in it is done, or was decided against; what was left open
+has been moved to the top of this document.
 
 Assessment date: 2026-11-22.  Tested on Ubuntu 24.04 with GTK 4.14.5
 and Guile 3.0.9, driven headless under Xvfb with screenshots.
 
-Current State
--------------
+### The first assessment
 
-### Build
+#### Build
 
 - `guidance.gresource.xml` references `gdn/module-text.scm`, which
   does not exist, so the build fails immediately.
@@ -15,7 +230,7 @@ Current State
   are `-Wincompatible-pointer-types`, which GCC 14 makes an error by
   default.
 
-### Runtime
+#### Runtime
 
 | Area                                            | Status |
 |-------------------------------------------------|--------|
@@ -31,7 +246,7 @@ Current State
 | Error-mode input                                | 1 s latency from `(sleep 1)` in loop |
 | Peek log, Pause button (from README)            | Not implemented |
 
-### Why traps never fire
+#### Why traps never fire
 
 Verified in plain Guile 3.0.9.  Traps fire only when all of these hold:
 
@@ -43,14 +258,14 @@ Verified in plain Guile 3.0.9.  Traps fire only when all of these hold:
 3. The code is compiled.  In interpreted code all closures share the
    evaluator's code range, so a procedure trap fires on every call.
 
-### Threading
+#### Threading
 
 The Guile thread touches GTK directly in `gdn-update-backtrace!`
 (mutates a `GListStore`) and `gdn-set-input-mode!` (sets button
 sensitivity).  The other views correctly defer to the GTK thread with
 `g_idle_add`.
 
-### Housekeeping
+#### Housekeeping
 
 - `src/guidance-emoji.o` is committed.
 - Orphaned files: `src/gtk/terminal-page.ui`,
@@ -61,21 +276,9 @@ sensitivity).  The other views correctly defer to the GTK thread with
 - The CI workflow was out of date: it installed GTK 3, used an
   end-of-life GNOME runtime, and ran only on `master`.
 
-Decisions (assumed; revisit if needed)
---------------------------------------
+### Plan
 
-1. Keep the current architecture: Guile runs on a worker thread in the
-   same process, talking to GTK over PTYs.
-2. Minimum versions: GTK >= 4.22, GLib >= 2.88, Guile >= 3.0.11:
-   what Ubuntu 26.04 has.  Everything is baselined to that.  (They
-   were GTK 4.10 and Guile 3.0.9 until Phase 8; see there.)
-3. Procedure breakpoints are supported for compiled code; loaded files
-   are auto-compiled.
-
-Plan
-----
-
-### Phase 0: Builds and runs cleanly
+#### Phase 0: Builds and runs cleanly
 
 - [x] Remove the `module-text.scm` resource reference.
 - [x] Tolerate `#f` from `getlogin` and other environment queries.
@@ -91,7 +294,7 @@ Phase 0 notes: sanitizers now use meson's built-in option
 Minimum versions raised to GTK 4.10 and Guile 3.0.9.  Incompatible
 pointer types and implicit declarations are now errors.
 
-### Phase 1: Working trap/step loop
+#### Phase 1: Working trap/step loop
 
 - [x] Keep the VM trace level correct whenever traps are added,
       enabled, or disabled, so that breakpoints fire.
@@ -135,7 +338,7 @@ Phase 1 notes:
   pseudoterminals, so their relative order in the terminal could vary.
   They now share one (see the alpha bugs below).
 
-### Phase 2: Finish the panels
+#### Phase 2: Finish the panels
 
 - [x] Modules page: lists loaded modules; expanding one lists its
       procedures; each can be opened in the Source page or trapped.
@@ -178,7 +381,7 @@ Phase 2 notes:
   the Modules page lists only procedures bound at a module's top
   level.
 
-### Phase 3: README features
+#### Phase 3: README features
 
 - [x] Peek log tab (`_pk_`).
 - [x] Pass command-line arguments through the Run button.
@@ -200,7 +403,7 @@ Phase 3 notes:
   hidden from backtraces and skipped by stepping, also when they are
   loaded from files, as in the tests.
 
-### Phase 4: Packaging
+#### Phase 4: Packaging
 
 Distribution packaging is dropped: Guidance is built from source with
 Meson.  The old CI workflow and its packaging manifests were removed.
@@ -220,7 +423,7 @@ building it.
       check that the window draws, which was found by hand to need
       `GSK_RENDERER=cairo`.
 
-### Phase 5: Alpha release
+#### Phase 5: Alpha release
 
 Status: all the blockers are fixed, each with tests.
 
@@ -235,7 +438,7 @@ first.  Each was reproduced in the running application unless marked
 Each fix should come with a test, in `tests/repl-test.scm` where the
 debugger core is enough, otherwise in `tests/gui-smoke.sh`.
 
-#### Blockers: fix before an alpha
+##### Blockers: fix before an alpha
 
 The open one is last in this list.
 
@@ -498,7 +701,7 @@ The open one is last in this list.
       `tests/programs/step-into.scm` three times; on the old code they
       crash the test run.
 
-#### Should fix
+##### Should fix
 
 - [x] **Other threads are outside the debugger.**  `_break_` in a
       thread made with `call-with-new-thread` was ignored without a
@@ -783,7 +986,7 @@ The open one is last in this list.
         Taking it showed that Kind called arguments "local"; fixed in
         its own commit (see the Backtrace page item).
 
-#### Other concerns
+##### Other concerns
 
 Things noticed along the way that the items above do not cover.
 
@@ -794,70 +997,19 @@ Things noticed along the way that the items above do not cover.
   now has fifteen scenarios and takes 35 to 45 seconds, so its
   time limit, and that of the REPL test, was raised from 120 to 300
   seconds for the sanitizer job.
-- **The GUI test depends on timing.**  It waits for text in the
-  transcript.  Two failures while writing it were the test's fault,
-  not Guidance's: text from another stream landing in the middle of
-  a line it counted, and a key sent the instant a message appeared.
-  Both are dealt with, but the pattern invites more.  It also drives
-  a window with no window manager, where only the window under the
-  pointer gets keys, and it cannot work a file dialog.
 - **The compile options are tuned to Guile 3.0.9.**  (They were
   since found to hold on 3.0.11, which is now the minimum: the
   variable and stepping tests pass there.)  Which four
   optimizations to turn off was found by experiment.  Another
   version of Guile may rename variables in another pass.  The test
   in `tests/repl-test.scm` would catch that.
-- **Libraries keep their optimized names.**  Only what Guidance
-  compiles itself is compiled for debugging.  Modules that are
-  installed already compiled, or found through `-C`, are used as
-  they are, so their variables can still show as `tmp`.
-- **Debugged code is not the code that ships.**  With four
-  optimizations off, a program runs a little differently under
-  Guidance than under Guile: slower, and without the inlining that
-  could hide or cause a fault.
-- **Guidance's cache is never cleaned.**  `~/.cache/guidance` grows
-  as Guile's own cache does.
-- **Standard input is non-blocking, and port procedures are
-  replaced.**  `install-suspendable-ports!` changes `read-char`,
-  `read-line`, `put-string` and the like for the whole process, to
-  Guile's versions written in Scheme.  A program that reads file
-  descriptor 0 itself, or passes it to a library, gets Guidance's
-  own standard input, not the Terminal's; one that reads the port's
-  descriptor without Guile's port procedures can see "would block".
-- **The "documented API only" rule has exceptions now.**  The
-  optimization keywords (`#:partial-eval?` and the rest) are listed
-  by `guild compile -O help` but not in the manual.  The tests call
-  `set-module-declarative?!`.  Guidance already used
-  `vm-add-apply-hook!` and `module-submodules`, and now also the
-  return and abort hooks, and `frame-num-locals`, which `(system vm
-  frame)` does not export.
-- **Programs run in a module that is not declarative.**  `main` sets
-  `user-modules-declarative?` to false, with a comment that doubts
-  it.  It is why procedures are not inlined across definitions and
-  why procedure breakpoints by name work.  It deserves a decision
-  and a line in the README.
 - **Stop does not stop everything.**  It ends the main thread's run.
   Threads the program started keep running, and keep printing, into
   the next run.
 - **`_break_` in a library frame.**  Fixed with Step Into: the
   caller of `_break_` is no longer shown as the innermost frame.
-- **Pause in library code.**  Pause looks at most 100 frames out
-  for a frame of the program, and otherwise says "The program could
-  not be paused here."  Not tried against deep library recursion.
 
-#### Limits to document rather than fix
-
-- Procedure traps on interpreted procedures, such as one made with
-  `eval`, work but report their location as `eval.scm:333`.
-- A file with a read error is run by the interpreter up to the error,
-  so its earlier forms take effect and its breakpoints do not.
-- `(primitive-exit)` ends Guidance itself.  `(exit)` and `(quit)` end
-  only the program, as intended.
-- Input typed before the program asks for it is kept, as on a
-  terminal.  So is input left over from a program that was stopped,
-  which the next program then reads.
-
-#### Checked and working
+##### Checked and working
 
 Break, Step, Step Into, Step Out with return values, Continue, Stop,
 and Pause (also during `sleep`); Error mode for errors and `throw`,
@@ -873,7 +1025,7 @@ Peek page; circular lists and a 200,000-element list as arguments;
 the shortcuts overlay; closing the window while the program runs or is
 paused (exit status 0); `meson install`.
 
-### Phase 6: Second review for the alpha
+#### Phase 6: Second review for the alpha
 
 Review date: 2026-11-22, of `master` at 95655db (version 0.2.0), on
 Ubuntu 24.04 with GTK 4.14.5 and Guile 3.0.9.  A clean build has no
@@ -898,7 +1050,7 @@ are from that second pass.
 
 Each item has a test: see "Tests for these" at the end of this phase.
 
-#### Blockers
+##### Blockers
 
 - [x] **The program and the prompt run in Guidance's own module.**
       `(current-module)` at `repl>` is `(gdn repl)`, not
@@ -1039,7 +1191,7 @@ Each item has a test: see "Tests for these" at the end of this phase.
       port.  Still open: the program's standard input is shared, so a
       program that closes that is not protected.
 
-#### P1: fix before the alpha if at all possible
+##### P1: fix before the alpha if at all possible
 
 - [x] **Stepping can take minutes, and looks like a hang.**  Stop
       does still work.  Two separate causes:
@@ -1143,7 +1295,7 @@ Each item has a test: see "Tests for these" at the end of this phase.
       Threads page nor ended.  The GUI test checks that a signal is
       still delivered after a run that used `system*`.
 
-#### P2: noticed, can wait
+##### P2: noticed, can wait
 
 - Fixed: a step no longer pauses at a source position in one of
   Guile's own files, unless it began in one (`position-starts`).  The
@@ -1199,7 +1351,7 @@ Each item has a test: see "Tests for these" at the end of this phase.
   was: The breakpoint mark in the Source page's margin is a thin bar,
   easy to miss.
 
-#### Tests for these
+##### Tests for these
 
 Each blocker and P1 item got a test that failed before its fix.  They
 were first added as known failures, so that the suite still passed:
@@ -1239,7 +1391,7 @@ Notes:
   of step; and "speed: Step Over a line that calls Guile's libraries
   a lot".
 
-#### Checked and working in this review
+##### Checked and working in this review
 
 Startup in 0.4 s after the first start; `(fib 30)` in 15 ms with no
 breakpoint set; runaway recursion stopped at the stack limit in 2 s,
@@ -1255,7 +1407,7 @@ binary given as the program; a file with a byte that is not UTF-8;
 a program that handles SIGINT itself; the history menu; Open
 Program; `meson install`.
 
-### Phase 7: Small programs, stepped through
+#### Phase 7: Small programs, stepped through
 
 Review date: 2026-12-01, of `master` at ed5dfe8, on Ubuntu 24.04 with
 GTK 4.14.5 and Guile 3.0.9.  Since Phase 6 `master` has gained only a
@@ -1276,7 +1428,7 @@ The largest group is about what can be seen while paused.  On these
 small programs the variables on show were often fewer than the
 program has, or were not the program's at all.
 
-#### Compiling at a low optimization level
+##### Compiling at a low optimization level
 
 Most of the first group below comes from Guile's optimizer, and a
 debugger traditionally runs its programs with little optimization.
@@ -1330,7 +1482,7 @@ level and the separate passes, for an operator who wants to debug
 the program as Guile would compile it.  The cache's name would then
 have to follow the options chosen.
 
-#### Where Guidance departs from what Guile reports
+##### Where Guidance departs from what Guile reports
 
 Guidance means to present the stack as Guile has it, even where
 that is hard to interpret; what the compiler did not record is for
@@ -1387,7 +1539,7 @@ and for a file's top level, where `find-program-sources` returns
 nothing, it asks for the position of each instruction
 (`gdn-code-sources`).
 
-#### What is shown while paused
+##### What is shown while paused
 
 - [x] **Arguments are not shown on entering a procedure.**  Step Into
       pauses first at the procedure's `define` line, where the
@@ -1434,26 +1586,6 @@ nothing, it asks for the position of each instruction
       its own, `(loop 1 0)`, with `i` and `acc` at every line.  `n`,
       which belongs to `sum-to`, is not seen from inside the loop:
       that is the next item.
-- [ ] **Variables of an enclosing procedure cannot be seen.**  At the
-      `_break_` inside the counter of `h-closure.scm`, `count` is not
-      listed and is unbound in expressions.  The list shows only
-      `closure`, the procedure itself, as an "argument".
-
-      Unchanged at the low optimization level, except that `closure`
-      is no longer listed.
-
-      Not to be fixed in Guidance.  The values are in the procedure
-      object, but Guile records no names for them.  A fix was
-      written that worked the names out again, by reading the source
-      file, expanding it as the compiler did, and asking the
-      compiler's own analysis; it worked, and was taken out.  A
-      debugger should present the stack as it is.  Rebuilding what
-      the compiler did not record is heroics, and it leaned on
-      procedures of the compiler that are not documented.  If Guile
-      is to offer more here, that is for Guile itself to do, with an
-      equivalent of gcc's `-g3`.  Until then Guidance shows what the
-      frames hold, even where that is hard to interpret.  The README
-      lists this among the limits.
 - [x] **Optional and keyword parameters are not shown.**  In
       `m-args.scm`, `(greet name #:optional (greeting "Hello") #:key
       (punct "!") #:rest more)` lists `name` and `more` only, and the
@@ -1491,19 +1623,6 @@ nothing, it asks for the position of each instruction
 
       Fixed by the low optimization level: none are listed in these
       programs.
-- [ ] **A variable that the program assigns to is not listed.**
-      Found while writing the README, not in the first review.  In
-      `(define (count-up n) (let ((seen 0)) (set! seen (+ seen n))
-      (set! n 9) (_break_) ...))` the frame is `(count-up _)` with
-      no variables: neither `seen` nor `n`.  The compiler keeps an
-      assigned variable in a box, which it puts in the variable's
-      own place, and Guile takes that store to end the variable, as
-      it does the store of a default for an optional parameter.
-      Not fixed: reading every named variable's place, as is done
-      for optional and keyword parameters, would need more care
-      than those did, since a place can be used again by another
-      variable once a `let` is left.  The README says that such
-      variables are not listed.
 - [x] **Assigning to a variable at a pause does nothing, silently.**
       `(set! n 77)` in `n-mutate.scm` prints nothing and `n` stays
       10.  This is documented, since expressions see copies, but an
@@ -1558,19 +1677,8 @@ nothing, it asks for the position of each instruction
       with the frame's variables around it, is compiled the same
       way.
 
-#### Where it pauses, and what it says
+##### Where it pauses, and what it says
 
-- [ ] **`_break_` as the last thing in a procedure reports the
-      caller's line.**  `i-tail.scm` has `(_break_)` on line 7, at
-      the end of `last-thing`; Guidance says "Break at
-      i-tail.scm:9", the line of `(last-thing)`.  The call is a tail
-      call, so the procedure's frame is gone when `_break_` looks
-      for its caller.
-- [ ] **`_pk_` as the last thing in a procedure reports the wrong
-      line, or none.**  In `e-peek.scm`, `(define (f x) (_pk_ x))` on
-      line 2 is logged as "e-peek.scm:3", where `f` is called.  A
-      `_pk_` that ends a lambda called by `map` or `for-each` is
-      logged with no location (`d-map.scm`, `e-peek.scm`).
 - [x] **`(_break_)` entered at the prompt pauses inside Guidance.**
       It says "Break at repl.scm:281" and shows `break>`.
 
@@ -1578,10 +1686,6 @@ nothing, it asks for the position of each instruction
       operator's expression, or the code of Guidance that runs it,
       is passed over (`prompt-frame?`).  In a procedure that the
       expression calls it pauses, as before.
-- [ ] **A line breakpoint in a loop pauses twice in one pass.**  A
-      breakpoint on line 7 of `c-loop.scm`, whose loop runs three
-      times, paused four times: twice between the second and third
-      `_pk_`.
 - [x] **Step Over pauses more than once on a line.**  In
       `k-toplevel.scm`, "Step to k-toplevel.scm:7" came twice and
       "Step to k-toplevel.scm:8" three times.  With Step Into,
@@ -1595,9 +1699,6 @@ nothing, it asks for the position of each instruction
       next step, and each such leftover added a pause.  `pause` now
       gives up any step that has not ended.  The pauses that remain
       with Step Into are entries to a procedure or a loop.
-- [ ] **Stepping onto a `_break_` line, then stepping, pauses there
-      again.**  "Step to o-nonl.scm:7", then "Break at
-      o-nonl.scm:7".  The same in `k-toplevel.scm`.
 - [x] **Stepping over a record's setter shows the line that defines
       the record.**  In `f-record.scm`, Step Over from line 10,
       `(set-point-y! p ...)`, pauses at line 2, `(define-record-type
@@ -1623,7 +1724,7 @@ nothing, it asks for the position of each instruction
       of p-inner.scm" (`frame-description`).  A lone unspecified
       value is no longer shown.
 
-#### Checked and working on these programs
+##### Checked and working on these programs
 
 `_break_` at the top level, in procedures, in a conditional, twice in
 succession, and in a procedure defined at the prompt; `_pk_` with
@@ -1638,45 +1739,7 @@ a line of output, which starts its message on a new line; the Source
 page marking the current line; Error mode at an error on the last
 line, with expressions evaluated there.
 
-#### Where this leaves Guidance, and what should drive the next changes
-
-With the fixes above, this is taken as the baseline for what using
-Guidance is like.  It will feel rough to someone used to GDB: a
-variable appears a line late, one that the program assigns to is not
-listed, a tail call takes away the frame that was wanted.  Most of
-that is how Guile's VM and compiler are, and Guidance shows it
-honestly rather than covering it; the README says what to expect.
-
-The items still open above are not to be worked through as a list.
-Each came from asking whether the debugger shows some feature of the
-language properly, on a program that was correct.  That is a
-question for the author of a debugger.  Nobody opens one on code
-that works.
-
-Changes from here should come from understanding the use: what can
-Guidance do to help someone understand code that is not doing what
-they expect?  One way to find out:
-
-- Write small programs with a real fault in each, of the kinds
-  people make in Scheme: an off-by-one in a named `let`; the wrong
-  clause of a `cond` taken; a variable shadowed or misspelled; a
-  mutation that happens at the wrong time; an error raised deep
-  inside `map` or a library; a wrong value returned from several
-  calls up.
-- For each, start from "the output is wrong" and find the cause with
-  Guidance.  Note how many steps it takes, and where the tool leaves
-  the operator guessing.
-- Let that decide what is done next.  It will show which of the open
-  items matter in use and which never come up, and may show needs
-  that are on no list: seeing what changed between two pauses, say,
-  or getting from an error to the line that caused it rather than
-  the line that raised it.
-
-Two ideas noted earlier wait on the same test, of whether they would
-help: a dialog to set the optimization options, and a setting in the
-window for the REPL's verbosity.
-
-### Phase 8: A review of the C code
+#### Phase 8: A review of the C code
 
 Review date: 2026-12-03, of `master` at 4a9516f, on Ubuntu 24.04 with
 GTK 4.14.5 and Guile 3.0.9.  The eight thousand lines of C in `src/`
@@ -1696,7 +1759,7 @@ The newer files (`guidance-thread-view.c`, `guidance-thread-info.c`,
 `guidance-terminal-view.c`) are clean.  Most of what follows is in
 the older ones.
 
-#### Wrong behavior, seen
+##### Wrong behavior, seen
 
 - [x] **The Source page shows a file as it was first read.**  Seen:
       edit the program, run it again, and the page still shows the
@@ -1727,7 +1790,7 @@ the older ones.
       Fixed: the labels double their underscores.  Seen: the menu
       shows `(_pk_ 'a_b 1)`, and choosing it enters that.
 
-#### Memory and other resources
+##### Memory and other resources
 
 - [x] **`find_file` leaks a name for each directory it tries.**
       `guidance-source-view.c`: in the loop over the load path, the
@@ -1808,7 +1871,7 @@ the older ones.
       and while idle is clean under the sanitizers, with nothing
       logged.
 
-#### Plain C mistakes
+##### Plain C mistakes
 
 - [x] **Memory freed with the wrong function.**  `free` on memory
       from `g_new0` (`free_pair`, backtrace view) and from
@@ -1939,7 +2002,7 @@ the older ones.
       Fixed: all of it is removed, and
       `gdn_trap_info_new_from_trap_id` has its prefix.
 
-#### The use of GTK
+##### The use of GTK
 
 - [x] **A Location button, once disabled, stays so.**
       `location_bind` (backtrace view) disables the button of a
@@ -1985,7 +2048,7 @@ the older ones.
 
       Fixed: the ellipsizing is set in `setup`.
 
-#### Tools
+##### Tools
 
 GCC's analyzer (`-Danalyzer=true`) reports two leaked descriptors in
 `guidance-lisp.c`, both on paths that end in `g_error`, which does
@@ -1996,7 +2059,7 @@ output without a report.  LeakSanitizer could not be used: with
 Guile's threads it did not finish at exit, here.  The leaks above
 are from reading the code.
 
-#### Checked and found sound
+##### Checked and found sound
 
 The trimming of old text from the Terminal and the Peek log; the
 breaking of long lines; the parsing of escape sequences, including a
@@ -2007,13 +2070,13 @@ and the freeing of what passes through them; the protection of
 requests from the collector while they wait; the gutter's drawing
 loop and its buffer for line numbers.
 
-#### Seen in passing, not C
+##### Seen in passing, not C
 
 An error in a procedure defined at the prompt shows a frame of
 Guidance's own on the Backtrace page: `(call-with-program-ports _)`,
 at `repl.scm:282`.
 
-#### The move to Ubuntu 26.04
+##### The move to Ubuntu 26.04
 
 GTK deprecates often, and a minimum that trails the version in use
 means writing things one way now and another later.  So the build,
@@ -2057,7 +2120,7 @@ Left as they were:
   Its replacement can now be used.
 - Guidance can no longer be built on Ubuntu 24.04.
 
-#### After this: a rework in GTK 4's own idiom
+##### After this: a rework in GTK 4's own idiom
 
 With the items above dealt with, the C code is in clean shape, but it
 is not written as a GTK 4 program would be today.  It was begun on
@@ -2254,7 +2317,7 @@ What the rest added:
   1,594.  So there is a little more to read than before, not less.
   As the first page found, the gain is in kind.
 
-#### A last look at the top level
+##### A last look at the top level
 
 After the rework, `main`, the application and the window were read
 once more for how they are made and taken down, and the signals were
@@ -2329,7 +2392,7 @@ That is the application's work too, and a second window would start
 a second REPL; but only one window is ever made, and moving it is a
 larger change with nothing to show for it.
 
-## The Scheme code, used wrongly
+### The Scheme code, used wrongly
 
 A review of `src/gdn/repl.scm` and `src/gdn/lib.scm` for what they do
 when they are given the wrong thing.  `(gdn repl)` exports
