@@ -20,10 +20,10 @@ guidance_sources = [
 ]
 
 guidance_deps = [
-  dependency('gio-2.0', version: '>= 2.50'),
-  dependency('gtk4', version: '>= 4.12'),
+  dependency('gio-2.0', version: '>= 2.88'),
+  dependency('gtk4', version: '>= 4.22'),
   dependency('guile-3.0', version: '>= 3.0.9'),
-  dependency('glib-2.0', version: '>= 2.74')
+  dependency('glib-2.0', version: '>= 2.88')
 ]
 
 gnome = import('gnome')

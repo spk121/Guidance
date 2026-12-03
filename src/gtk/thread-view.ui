@@ -10,7 +10,7 @@
   row it shows.
 -->
 <interface>
-  <requires lib="gtk" version="4.12"/>
+  <requires lib="gtk" version="4.22"/>
   <template class="GdnThreadView" parent="GtkBox">
     <child>
       <object class="GtkScrolledWindow">

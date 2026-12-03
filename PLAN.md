@@ -66,8 +66,9 @@ Decisions (assumed; revisit if needed)
 
 1. Keep the current architecture: Guile runs on a worker thread in the
    same process, talking to GTK over PTYs.
-2. Minimum versions: GTK >= 4.12, Guile >= 3.0.9.  (GTK was 4.10
-   until the rework of Phase 8; see there.)
+2. Minimum versions: GTK >= 4.22, GLib >= 2.88, Guile >= 3.0.9: for
+   GTK and GLib, what Ubuntu 26.04 has.  (GTK was 4.10 until the
+   rework of Phase 8; see there.)
 3. Procedure breakpoints are supported for compiled code; loaded files
    are auto-compiled.
 
@@ -207,7 +208,7 @@ A container image has since come back, for trying Guidance without
 building it.
 
 - [x] A GitHub Actions workflow, `.github/workflows/build.yml`, that
-      builds Guidance on Ubuntu 24.04 and runs `meson test`, in one job
+      builds Guidance on Ubuntu 26.04 and runs `meson test`, in one job
       as is and in another with ASan and UBSan.  On failure, it keeps
       the test log as an artifact.
 - [x] A container image, from the `Dockerfile`: Guidance installed,
@@ -2009,6 +2010,48 @@ An error in a procedure defined at the prompt shows a frame of
 Guidance's own on the Backtrace page: `(call-with-program-ports _)`,
 at `repl.scm:282`.
 
+#### The move to Ubuntu 26.04
+
+GTK deprecates often, and a minimum that trails the version in use
+means writing things one way now and another later.  So the build,
+the tests and the container image all moved from Ubuntu 24.04 to
+26.04, and Guidance asks for the GTK and GLib that 26.04 has: GTK
+4.22 and GLib 2.88.  Guile there is 3.0.11; Guidance had been
+developed on 3.0.9.
+
+Building and testing on 26.04 turned up two things:
+
+- **The compiler's warnings were lost on Guile 3.0.10 and later.**
+  Guidance passes Guile's warnings through a port of its own, which
+  takes out the compiler's notes about what it is compiling.  Guile
+  3.0.9 made such a port without a buffer; later versions give it
+  one, and since nothing ever closed or filled it, a warning such as
+  "possibly unbound variable" stayed in it and was never shown.  The
+  port is now set to pass on what it is given at once.  Two REPL
+  tests caught this.
+- **The GUI test's function keys did nothing.**  Asked to press
+  "F5", `xdotool` looks for a key that gives that symbol; with the
+  keyboard descriptions in 26.04 it finds one that needs Alt, and
+  presses Alt+F5.  This is the test's tool, not Guidance: a keyboard
+  sends a key's code, and by its code F5 works.  The test now sends
+  function keys by code.
+
+With those, the build has no warnings on GTK 4.22, and `meson test`
+passes 5 of 5 on 26.04, plain and with the sanitizers.  The
+container image builds from `ubuntu:26.04`, passes the workflow's
+checks, and draws its window.
+
+Left as they were:
+
+- **Guile's minimum, 3.0.9.**  The tests passed on it the day of the
+  move, but nothing tests it any more.  It should either go to
+  3.0.11 or be said to be untested.
+- **`GtkShortcutsWindow`**, deprecated from GTK 4.18 and so now a
+  deprecated widget on the version Guidance requires.  It is named
+  only in a `.ui` file, so the compiler says nothing, and it works.
+  Its replacement can now be used.
+- Guidance can no longer be built on Ubuntu 24.04.
+
 #### After this: a rework in GTK 4's own idiom
 
 With the items above dealt with, the C code is in clean shape, but it
@@ -2086,9 +2129,8 @@ What the first page taught:
   which GTK has from 4.12.  The page was first written with
   `GtkListItem`, which was all that 4.10 had and still worked on
   4.14; rather than carry that through every page and change it
-  later, the minimum was raised to 4.12 first.  Ubuntu 24.04, which
-  the build and the container image use, has GTK 4.14, and Ubuntu
-  26.04 has 4.22.
+  later, the minimum was raised first: to 4.12, and then, with the
+  move below, to 4.22.
 - The page brought its own scrolled window, and the window had put
   it inside another; naming the page in the window's markup removed
   the outer one.

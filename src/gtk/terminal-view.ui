@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <interface>
-  <requires lib="gtk" version="4.12"/>
+  <requires lib="gtk" version="4.22"/>
   <object class="GtkTextTagTable" id="text_tag_table">
     <child type="tag">
       <object class="GtkTextTag">
