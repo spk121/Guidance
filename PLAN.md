@@ -66,9 +66,9 @@ Decisions (assumed; revisit if needed)
 
 1. Keep the current architecture: Guile runs on a worker thread in the
    same process, talking to GTK over PTYs.
-2. Minimum versions: GTK >= 4.22, GLib >= 2.88, Guile >= 3.0.9: for
-   GTK and GLib, what Ubuntu 26.04 has.  (GTK was 4.10 until the
-   rework of Phase 8; see there.)
+2. Minimum versions: GTK >= 4.22, GLib >= 2.88, Guile >= 3.0.11:
+   what Ubuntu 26.04 has.  Everything is baselined to that.  (They
+   were GTK 4.10 and Guile 3.0.9 until Phase 8; see there.)
 3. Procedure breakpoints are supported for compiled code; loaded files
    are auto-compiled.
 
@@ -801,7 +801,9 @@ Things noticed along the way that the items above do not cover.
   Both are dealt with, but the pattern invites more.  It also drives
   a window with no window manager, where only the window under the
   pointer gets keys, and it cannot work a file dialog.
-- **The compile options are tuned to Guile 3.0.9.**  Which four
+- **The compile options are tuned to Guile 3.0.9.**  (They were
+  since found to hold on 3.0.11, which is now the minimum: the
+  variable and stepping tests pass there.)  Which four
   optimizations to turn off was found by experiment.  Another
   version of Guile may rename variables in another pass.  The test
   in `tests/repl-test.scm` would catch that.
@@ -2041,11 +2043,13 @@ passes 5 of 5 on 26.04, plain and with the sanitizers.  The
 container image builds from `ubuntu:26.04`, passes the workflow's
 checks, and draws its window.
 
+Guile's minimum went with the rest, to 3.0.11.  The tests passed on
+3.0.9 the day of the move, but nothing would test it afterwards, and
+a minimum that is not tested is a guess.  Everything is baselined to
+what the Ubuntu 26.04 image has.
+
 Left as they were:
 
-- **Guile's minimum, 3.0.9.**  The tests passed on it the day of the
-  move, but nothing tests it any more.  It should either go to
-  3.0.11 or be said to be untested.
 - **`GtkShortcutsWindow`**, deprecated from GTK 4.18 and so now a
   deprecated widget on the version Guidance requires.  It is named
   only in a `.ui` file, so the compiler says nothing, and it works.

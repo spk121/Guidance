@@ -37,10 +37,9 @@ These are the self-imposed restrictions on this coding effort.
 Building
 --------
 
-Guidance needs GTK 4.22 or later, GLib 2.88 or later, and Guile 3.0.9
-or later, plus Meson and Ninja to build.  Those are the versions of
-GTK and GLib in Ubuntu 26.04, which is what it is built and tested
-on, with Guile 3.0.11.
+Guidance needs GTK 4.22 or later, GLib 2.88 or later, and Guile
+3.0.11 or later, plus Meson and Ninja to build.  Those are the
+versions in Ubuntu 26.04, which is what it is built and tested on.
 
     meson setup _build
     ninja -C _build

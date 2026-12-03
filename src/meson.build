@@ -22,7 +22,7 @@ guidance_sources = [
 guidance_deps = [
   dependency('gio-2.0', version: '>= 2.88'),
   dependency('gtk4', version: '>= 4.22'),
-  dependency('guile-3.0', version: '>= 3.0.9'),
+  dependency('guile-3.0', version: '>= 3.0.11'),
   dependency('glib-2.0', version: '>= 2.88')
 ]
 
