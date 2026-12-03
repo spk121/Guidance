@@ -393,10 +393,16 @@ scm_update_traps_x (SCM s_self, SCM trap_list)
   size_t       len = scm_c_vector_length (trap_vec);
   GPtrArray *  items = g_ptr_array_new_full (len, g_object_unref);
 
+  /* Making a row asks Guile for the trap's name and state, which fails
+   * if the trap has gone.  The rows made so far are then freed. */
+  scm_dynwind_begin (0);
+  scm_dynwind_unwind_handler ((void (*) (void *)) g_ptr_array_unref, items,
+                              0);
   for (size_t i = 0; i < len; i++)
     g_ptr_array_add (items,
-                     trap_info_new_from_trap_id (
-                         scm_to_int (scm_c_vector_ref (trap_vec, i)), 0));
+                     gdn_trap_info_new_from_trap_id (
+                         scm_to_int (scm_c_vector_ref (trap_vec, i))));
+  scm_dynwind_end ();
 
   /* The GListModel can only be updated from the GTK thread. */
   xgtk_list_store_replace_all_on_main (self->store, items);

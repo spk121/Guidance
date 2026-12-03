@@ -735,21 +735,15 @@ scm_update_backtrace_x (SCM s_self, SCM s_frames, SCM s_top_frame)
     s_top_frame = SCM_BOOL_F;
   /* S_FRAMES is a list of frames, innermost first, or #f. */
   SCM frames = scm_call_2 (get_backtrace_func, s_frames, s_top_frame);
-#ifndef G_DISABLE_ASSERT
-  g_assert (scm_is_vector (frames));
-  for (size_t i = 0; i < scm_c_vector_length (frames); i++)
-    {
-      SCM entry = scm_c_vector_ref (frames, i);
-      g_assert (scm_is_vector (entry));
-      g_assert_cmpint (scm_c_vector_length (entry), ==, 6);
-      g_assert (scm_is_string (scm_c_vector_ref (entry, 0)));
-      g_assert (scm_is_string (scm_c_vector_ref (entry, 1)));
-      g_assert (scm_is_integer (scm_c_vector_ref (entry, 2)));
-      g_assert (scm_is_integer (scm_c_vector_ref (entry, 3)));
-      g_assert (scm_is_integer (scm_c_vector_ref (entry, 4)));
-      g_assert (scm_is_vector (scm_c_vector_ref (entry, 5)));
-    }
-#endif
+
+  /* A backtrace of the wrong shape is a fault in (gdn lib).  It is
+   * reported as a Scheme error, which the REPL shows in the Terminal,
+   * rather than by stopping Guidance; and it is found before anything
+   * is allocated, so that the error leaves nothing behind. */
+  if (!gdn_frame_info_array_scm_p (frames))
+    scm_misc_error ("gdn-update-backtrace!",
+                    "the backtrace is not of the expected shape: ~S",
+                    scm_list_1 (frames));
 
   /* This is called from the Guile thread.  Build the GObjects here,
    * where reading the SCM data is natural, then hand them to the GTK

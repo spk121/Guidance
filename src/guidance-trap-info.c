@@ -26,7 +26,6 @@ struct _GdnTrapInfo
   int      index;
   char *   name;
   gboolean enabled;
-  gboolean current;
 };
 
 G_DEFINE_TYPE (GdnTrapInfo, gdn_trap_info, G_TYPE_OBJECT)
@@ -41,7 +40,6 @@ gdn_trap_info_finalize (GObject *object)
   free (self->name);
   self->name = NULL;
   self->enabled = FALSE;
-  self->current = FALSE;
 
   /* Don't forget to chain up. */
   G_OBJECT_CLASS (gdn_trap_info_parent_class)->finalize (object);
@@ -60,17 +58,21 @@ gdn_trap_info_init (G_GNUC_UNUSED GdnTrapInfo *self)
 {
 }
 
+/* A row for the trap with index TRAP.  It must be called in the thread
+ * whose trap it is.  Guile is asked first, since that can fail:
+ * nothing is allocated until it has answered. */
 GdnTrapInfo *
-trap_info_new_from_trap_id (int trap, int current)
+gdn_trap_info_new_from_trap_id (int trap)
 {
+  SCM      s_id = scm_from_int (trap);
+  SCM      s_name = scm_call_1 (trap_name_func, s_id);
+  gboolean enabled = scm_is_true (scm_call_1 (trap_enabled_func, s_id));
+  char *   name = scm_to_utf8_string (s_name);
+
   GdnTrapInfo *self = g_object_new (GDN_TRAP_INFO_TYPE, NULL);
-  SCM          s_id = scm_from_int (trap);
-
   self->index = trap;
-  self->name = scm_to_utf8_string (scm_call_1 (trap_name_func, s_id));
-  self->enabled = scm_is_true (scm_call_1 (trap_enabled_func, s_id));
-  self->current = current;
-
+  self->name = name;
+  self->enabled = enabled;
   return self;
 }
 

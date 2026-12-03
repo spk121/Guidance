@@ -107,6 +107,28 @@ gdn_binding_info_get_extra (GdnBindingInfo *self)
   return self->extra;
 }
 
+/* True if ALL_BINDINGS is a vector of #(NAME ARGUMENT? REPRESENTATION
+ * VALUE EXTRA), where all but ARGUMENT? are strings.  If it is,
+ * gdn_binding_info_array_new_from_scm cannot fail. */
+gboolean
+gdn_binding_info_array_scm_p (SCM all_bindings)
+{
+  if (!scm_is_vector (all_bindings))
+    return FALSE;
+  for (size_t i = 0; i < scm_c_vector_length (all_bindings); i++)
+    {
+      SCM binding = scm_c_vector_ref (all_bindings, i);
+      if (!scm_is_vector (binding) || scm_c_vector_length (binding) != 5
+          || !scm_is_string (scm_c_vector_ref (binding, 0))
+          || !scm_is_string (scm_c_vector_ref (binding, 2))
+          || !scm_is_string (scm_c_vector_ref (binding, 3))
+          || !scm_is_string (scm_c_vector_ref (binding, 4)))
+        return FALSE;
+    }
+  return TRUE;
+}
+
+/* ALL_BINDINGS must satisfy gdn_binding_info_array_scm_p. */
 GPtrArray *
 gdn_binding_info_array_new_from_scm (SCM all_bindings)
 {

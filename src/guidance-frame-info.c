@@ -40,7 +40,6 @@ gdn_frame_info_finalize (GObject *object)
   g_assert (G_IS_OBJECT (object));
   g_assert (G_OBJECT_TYPE (object) == GDN_FRAME_INFO_TYPE);
   GdnFrameInfo *self = GDN_FRAME_INFO (object);
-  g_assert (self->name != NULL);
 
   free (self->name);
   self->name = NULL;
@@ -101,6 +100,37 @@ frame_info_new_from_scm (SCM frame)
   return self;
 }
 
+static gboolean
+is_int (SCM x)
+{
+  return scm_is_signed_integer (x, 0, G_MAXINT);
+}
+
+/* True if FRAMES is a backtrace as gdn-get-backtrace in (gdn lib)
+ * makes it: a vector of #(NAME FILE LINE COLUMN N-ARGS BINDINGS), with
+ * BINDINGS as gdn_binding_info_array_scm_p describes.  If it is,
+ * gdn_frame_info_array_new_from_scm cannot fail. */
+gboolean
+gdn_frame_info_array_scm_p (SCM frames)
+{
+  if (!scm_is_vector (frames))
+    return FALSE;
+  for (size_t i = 0; i < scm_c_vector_length (frames); i++)
+    {
+      SCM frame = scm_c_vector_ref (frames, i);
+      if (!scm_is_vector (frame) || scm_c_vector_length (frame) != 6
+          || !scm_is_string (scm_c_vector_ref (frame, 0))
+          || !scm_is_string (scm_c_vector_ref (frame, 1))
+          || !is_int (scm_c_vector_ref (frame, 2))
+          || !is_int (scm_c_vector_ref (frame, 3))
+          || !is_int (scm_c_vector_ref (frame, 4))
+          || !gdn_binding_info_array_scm_p (scm_c_vector_ref (frame, 5)))
+        return FALSE;
+    }
+  return TRUE;
+}
+
+/* FRAMES must satisfy gdn_frame_info_array_scm_p. */
 GPtrArray *
 gdn_frame_info_array_new_from_scm (SCM frames)
 {

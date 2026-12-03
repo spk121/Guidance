@@ -590,10 +590,12 @@ scm_source_view_show_location (SCM s_self, SCM s_fname, SCM s_line, SCM s_col)
   scm_assert_foreign_object_type (scm_source_view_type, s_self);
   SCM_ASSERT_TYPE (scm_is_string (s_fname), s_fname, SCM_ARG2,
                    "gdn-source-view-show-location", "string");
-  SCM_ASSERT_TYPE (scm_is_exact_integer (s_line), s_line, SCM_ARG3,
-                   "gdn-source-view-show-location", "integer");
-  SCM_ASSERT_TYPE (scm_is_exact_integer (s_col), s_col, SCM_ARG4,
-                   "gdn-source-view-show-location", "integer");
+  /* Integers that fit an int, so that nothing below can fail once
+   * memory has been allocated. */
+  SCM_ASSERT_TYPE (scm_is_signed_integer (s_line, G_MININT, G_MAXINT), s_line,
+                   SCM_ARG3, "gdn-source-view-show-location", "integer");
+  SCM_ASSERT_TYPE (scm_is_signed_integer (s_col, G_MININT, G_MAXINT), s_col,
+                   SCM_ARG4, "gdn-source-view-show-location", "integer");
 
   /* Called from the Guile thread, so the GTK work is sent to the GTK
    * thread. */
@@ -661,8 +663,9 @@ scm_set_source_breakpoints_x (SCM s_self, SCM s_breakpoints)
       SCM index = scm_c_vector_ref (entry, 0);
       SCM file = scm_c_vector_ref (entry, 1);
       SCM line = scm_c_vector_ref (entry, 2);
-      if (!scm_is_exact_integer (index) || !scm_is_string (file)
-          || !scm_is_exact_integer (line))
+      if (!scm_is_signed_integer (index, G_MININT, G_MAXINT)
+          || !scm_is_string (file)
+          || !scm_is_signed_integer (line, G_MININT, G_MAXINT))
         continue;
 
       SourceBreakpoint *bp = g_new0 (SourceBreakpoint, 1);

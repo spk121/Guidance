@@ -286,14 +286,53 @@ vector_string_ref (SCM vec, size_t i)
   return scm_to_utf8_string (scm_c_vector_ref (vec, i));
 }
 
+/* True if MODULES is a vector of #(NAME FILE), both strings. */
+static gboolean
+modules_p (SCM modules)
+{
+  if (!scm_is_vector (modules))
+    return FALSE;
+  for (size_t i = 0; i < scm_c_vector_length (modules); i++)
+    {
+      SCM entry = scm_c_vector_ref (modules, i);
+      if (!scm_is_vector (entry) || scm_c_vector_length (entry) != 2
+          || !scm_is_string (scm_c_vector_ref (entry, 0))
+          || !scm_is_string (scm_c_vector_ref (entry, 1)))
+        return FALSE;
+    }
+  return TRUE;
+}
+
+/* True if PROCS is a vector of #(NAME FILE LINE TRAPPABLE?), where
+ * NAME and FILE are strings and LINE an integer that fits an int. */
+static gboolean
+procedures_p (SCM procs)
+{
+  if (!scm_is_vector (procs))
+    return FALSE;
+  for (size_t i = 0; i < scm_c_vector_length (procs); i++)
+    {
+      SCM entry = scm_c_vector_ref (procs, i);
+      if (!scm_is_vector (entry) || scm_c_vector_length (entry) != 4
+          || !scm_is_string (scm_c_vector_ref (entry, 0))
+          || !scm_is_string (scm_c_vector_ref (entry, 1))
+          || !scm_is_signed_integer (scm_c_vector_ref (entry, 2), G_MININT,
+                                     G_MAXINT))
+        return FALSE;
+    }
+  return TRUE;
+}
+
 /* GUILE THREAD: (gdn-update-modules! view modules), where MODULES is a
  * vector of #(NAME FILE).  Replaces the module list. */
 static SCM
 scm_update_modules_x (SCM s_self, SCM modules)
 {
   scm_assert_foreign_object_type (scm_module_view_type, s_self);
-  SCM_ASSERT_TYPE (scm_is_vector (modules), modules, SCM_ARG2,
-                   "gdn-update-modules!", "vector");
+  /* Checked before anything is allocated, so that what follows cannot
+   * fail and leave it behind. */
+  SCM_ASSERT_TYPE (modules_p (modules), modules, SCM_ARG2,
+                   "gdn-update-modules!", "vector of #(name file)");
 
   GdnModuleView *self = scm_foreign_object_ref (s_self, 0);
   size_t         len = scm_c_vector_length (modules);
@@ -363,8 +402,9 @@ scm_set_module_procedures_x (SCM s_self, SCM s_module_name, SCM procs)
   scm_assert_foreign_object_type (scm_module_view_type, s_self);
   SCM_ASSERT_TYPE (scm_is_string (s_module_name), s_module_name, SCM_ARG2,
                    "gdn-set-module-procedures!", "string");
-  SCM_ASSERT_TYPE (scm_is_vector (procs), procs, SCM_ARG3,
-                   "gdn-set-module-procedures!", "vector");
+  SCM_ASSERT_TYPE (procedures_p (procs), procs, SCM_ARG3,
+                   "gdn-set-module-procedures!",
+                   "vector of #(name file line trappable?)");
 
   ProcedureUpdate *u = g_new0 (ProcedureUpdate, 1);
   char *           module_name = scm_to_utf8_string (s_module_name);
