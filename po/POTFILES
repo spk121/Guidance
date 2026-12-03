@@ -3,4 +3,5 @@ data/com.lonelycactus.Guidance.appdata.xml.in
 data/com.lonelycactus.Guidance.gschema.xml
 src/gtk/guidance-window.ui
 src/gtk/shortcuts-window.ui
+src/gtk/source-view.ui
 src/guidance-application-window.c
