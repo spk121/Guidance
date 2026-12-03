@@ -161,8 +161,25 @@ expect_count () {
     echo "ok: $1 ($2 times)"
 }
 
+# key NAME...: presses keys.  Function keys are sent by their codes.
+# Asked for "F5", xdotool looks for a key that gives that symbol, and
+# with the keyboard descriptions of Ubuntu 26.04 it finds one that
+# needs Alt held down, and presses Alt+F5, which is no shortcut of
+# Guidance's.  A code is the key itself, as a keyboard sends it.
 key () {
-    xdotool key "$@"
+    codes=""
+    for name in "$@"; do
+        codes="$codes $(printf '%s' "$name" | sed -E \
+            -e 's/(^|\+)F10$/\176/' -e 's/(^|\+)F11$/\195/' \
+            -e 's/(^|\+)F12$/\196/' \
+            -e 's/(^|\+)F1$/\167/' -e 's/(^|\+)F2$/\168/' \
+            -e 's/(^|\+)F3$/\169/' -e 's/(^|\+)F4$/\170/' \
+            -e 's/(^|\+)F5$/\171/' -e 's/(^|\+)F6$/\172/' \
+            -e 's/(^|\+)F7$/\173/' -e 's/(^|\+)F8$/\174/' \
+            -e 's/(^|\+)F9$/\175/')"
+    done
+    # shellcheck disable=SC2086
+    xdotool key $codes
 }
 
 type_line () {
@@ -324,7 +341,7 @@ stop_app
 # Keys pressed in the wrong mode are not saved up for later.  Run
 # pressed twice runs the program once, even after Stop.
 start "$PROGRAMS/loop.scm"
-xdotool key F5 F5 F5 F10
+key F5 F5 F5 F10
 wait_for "spinning"
 sleep 0.5
 key F5
