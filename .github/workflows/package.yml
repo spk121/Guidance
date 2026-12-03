@@ -4,8 +4,8 @@
 # the published image again, as someone would pull it.
 #
 # It runs when a release tag is pushed, and when asked for by hand,
-# from the Actions page (Publish container package, Run workflow), for
-# a tag that already exists.  The image is published under the tag's
+# from the Actions page (Publish container package, Run workflow), with
+# the tag selected as the workflow ref.  The image is published under the tag's
 # name.  A pushed tag also moves `latest'; a run by hand does so
 # unless told not to, as for an old release.
 
@@ -48,6 +48,13 @@ jobs:
       - uses: actions/checkout@v6
         with:
           ref: refs/tags/${{ inputs.tag || github.ref_name }}
+
+      - name: Check the workflow ref
+        run: |
+          if [ "$GITHUB_REF" != "refs/tags/$TAG" ] || [ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]; then
+            echo "::error::select $TAG as the workflow ref so the attestation names the built revision"
+            exit 1
+          fi
 
       - name: Name the image
         run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"

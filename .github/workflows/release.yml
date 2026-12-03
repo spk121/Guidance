@@ -10,9 +10,8 @@
 # it, builds it, runs its tests and installs it; so a tarball that is
 # attached has done all of that.
 #
-# The signature needs two secrets of the repository, GPG_PRIVATE_KEY
-# and GPG_PASSPHRASE.  Without them the release is made all the same,
-# with the tarball and its checksum and no signature.
+# GPG_PRIVATE_KEY enables signing; GPG_PASSPHRASE is needed if the
+# key is protected.  Without a key the release is made unsigned.
 
 name: Release
 
@@ -31,6 +30,10 @@ permissions:
 
 env:
   TAG: ${{ inputs.tag || github.ref_name }}
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
 
 jobs:
   release:
@@ -68,7 +71,7 @@ jobs:
           fi
           awk -v v="$version" '
             function flush() { if (buf != "") print buf; buf = "" }
-            /^[0-9]+\.[0-9]+\.[0-9]+ \(/ { on = ($1 == v); if (on) heading = $0; next }
+            /^[0-9]+\.[0-9]+\.[0-9]+[^[:space:]]* \(/ { on = ($1 == v); if (on) heading = $0; next }
             !on || /^-+$/ { next }
             /^$/ { flush(); print ""; next }
             /^\* / { flush(); buf = $0; next }
@@ -96,19 +99,67 @@ jobs:
           name: testlog (release)
           path: _build/meson-private/dist-build/meson-logs/testlog.txt
 
+      - name: Check whether signing is configured
+        id: signing
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+        run: |
+          if [ -n "$GPG_PRIVATE_KEY" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "No signing key configured; publishing without a signature."
+          fi
+
       - name: Import the signing key
-        continue-on-error: true
+        if: steps.signing.outputs.enabled == 'true'
+        id: gpg
         uses: crazy-max/ghaction-import-gpg@v7
         with:
           gpg_private_key: ${{ secrets.GPG_PRIVATE_KEY }}
           passphrase: ${{ secrets.GPG_PASSPHRASE }}
 
       - name: Sign the tarball
-        continue-on-error: true
-        run: gpg --armor --detach-sign _build/meson-dist/guidance-${{ steps.notes.outputs.version }}.tar.xz
+        if: steps.signing.outputs.enabled == 'true'
+        env:
+          FINGERPRINT: ${{ steps.gpg.outputs.fingerprint }}
+          VERSION: ${{ steps.notes.outputs.version }}
+        run: gpg --batch --local-user "$FINGERPRINT" --armor --detach-sign "_build/meson-dist/guidance-$VERSION.tar.xz"
 
-      # A file that is not there, as the signature may not be, is
-      # passed over.
+      - name: Prepare release assets
+        id: assets
+        env:
+          VERSION: ${{ steps.notes.outputs.version }}
+          SIGNING: ${{ steps.signing.outputs.enabled }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tarball="_build/meson-dist/guidance-$VERSION.tar.xz"
+          test -f "$tarball"
+          test -f "$tarball.sha256sum"
+          if [ "$SIGNING" = true ]; then test -f "$tarball.asc"; fi
+
+          # Remove a signature from an earlier run before replacing the tarball.
+          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" \
+              > "$RUNNER_TEMP/release.json" 2> "$RUNNER_TEMP/release-error"; then
+            asset=$(jq -r --arg name "guidance-$VERSION.tar.xz.asc" \
+              '.assets[] | select(.name == $name) | .id' "$RUNNER_TEMP/release.json")
+            if [ -n "$asset" ]; then
+              gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$asset"
+            fi
+          elif ! grep -q 'HTTP 404' "$RUNNER_TEMP/release-error"; then
+            cat "$RUNNER_TEMP/release-error" >&2
+            echo "::error::could not inspect release assets"
+            exit 1
+          fi
+
+          {
+            echo 'files<<EOF'
+            echo "$tarball"
+            echo "$tarball.sha256sum"
+            if [ "$SIGNING" = true ]; then echo "$tarball.asc"; fi
+            echo EOF
+          } >> "$GITHUB_OUTPUT"
+
       - name: Attach to the release
         uses: softprops/action-gh-release@v3
         with:
@@ -116,7 +167,5 @@ jobs:
           name: Guidance ${{ steps.notes.outputs.version }}
           body_path: notes.md
           prerelease: ${{ steps.notes.outputs.prerelease }}
-          files: |
-            _build/meson-dist/guidance-${{ steps.notes.outputs.version }}.tar.xz
-            _build/meson-dist/guidance-${{ steps.notes.outputs.version }}.tar.xz.sha256sum
-            _build/meson-dist/guidance-${{ steps.notes.outputs.version }}.tar.xz.asc
+          fail_on_unmatched_files: true
+          files: ${{ steps.assets.outputs.files }}

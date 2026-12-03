@@ -87,13 +87,17 @@ does no harm.  Without a command, the image starts a shell with
 The image is published by `.github/workflows/package.yml` when a
 release tag, such as `v0.2.1`, is pushed, under the tag's name; the
 workflow can also be run by hand from the Actions page for a tag that
-exists.  `latest` is the last release published.  Where an image was
-built can be checked with
+exists: select the same tag under "Use workflow from", so the build
+attestation names the right revision.  `latest` is the last release
+published.  Where an image was built can be checked with
 `gh attestation verify oci://ghcr.io/spk121/guidance:TAG --owner spk121`.
 
 A release also has its source tarball, checked by `meson dist`, with
 a checksum, attached to it on GitHub by
-`.github/workflows/release.yml`.
+`.github/workflows/release.yml`.  If `GPG_PRIVATE_KEY` is configured,
+the workflow also signs the tarball; set `GPG_PASSPHRASE` if the key
+is protected.  A signing failure stops the release.  Without a key the
+release is unsigned.
 
 Running
 -------
