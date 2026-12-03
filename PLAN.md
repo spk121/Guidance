@@ -66,7 +66,8 @@ Decisions (assumed; revisit if needed)
 
 1. Keep the current architecture: Guile runs on a worker thread in the
    same process, talking to GTK over PTYs.
-2. Minimum versions: GTK >= 4.10, Guile >= 3.0.9.
+2. Minimum versions: GTK >= 4.12, Guile >= 3.0.9.  (GTK was 4.10
+   until the rework of Phase 8; see there.)
 3. Procedure breakpoints are supported for compiled code; loaded files
    are auto-compiled.
 
@@ -2081,9 +2082,13 @@ What the first page taught:
   `guidance-xgtk.h`.  To ask for it by name, the class must name it
   with `gtk_widget_class_bind_template_child_full`, with no place in
   the object to store it; without that, asking returns nothing.
-- A cell's markup uses `GtkListItem` as its template class.  That
-  holds from GTK 4.10, which Guidance asks for, to 4.14, where a
-  column view's cells are still list items underneath.
+- A cell's markup uses `GtkColumnViewCell` as its template class,
+  which GTK has from 4.12.  The page was first written with
+  `GtkListItem`, which was all that 4.10 had and still worked on
+  4.14; rather than carry that through every page and change it
+  later, the minimum was raised to 4.12 first.  Ubuntu 24.04, which
+  the build and the container image use, has GTK 4.14, and Ubuntu
+  26.04 has 4.22.
 - The page brought its own scrolled window, and the window had put
   it inside another; naming the page in the window's markup removed
   the outer one.

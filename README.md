@@ -37,7 +37,7 @@ These are the self-imposed restrictions on this coding effort.
 Building
 --------
 
-Guidance needs GTK 4.10 or later, GLib 2.74 or later, and Guile 3.0.9
+Guidance needs GTK 4.12 or later, GLib 2.74 or later, and Guile 3.0.9
 or later, plus Meson and Ninja to build.
 
     meson setup _build

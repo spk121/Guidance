@@ -10,7 +10,7 @@
   row it shows.
 -->
 <interface>
-  <requires lib="gtk" version="4.10"/>
+  <requires lib="gtk" version="4.12"/>
   <template class="GdnThreadView" parent="GtkBox">
     <child>
       <object class="GtkScrolledWindow">
@@ -37,14 +37,14 @@
                     <property name="bytes"><![CDATA[
 <?xml version="1.0" encoding="UTF-8"?>
 <interface>
-  <template class="GtkListItem">
+  <template class="GtkColumnViewCell">
     <property name="child">
       <object class="GtkLabel">
         <property name="xalign">0</property>
         <property name="ellipsize">end</property>
         <binding name="label">
           <lookup name="name" type="GdnThreadInfo">
-            <lookup name="item">GtkListItem</lookup>
+            <lookup name="item">GtkColumnViewCell</lookup>
           </lookup>
         </binding>
       </object>
@@ -66,14 +66,14 @@
                     <property name="bytes"><![CDATA[
 <?xml version="1.0" encoding="UTF-8"?>
 <interface>
-  <template class="GtkListItem">
+  <template class="GtkColumnViewCell">
     <property name="child">
       <object class="GtkLabel">
         <property name="xalign">0</property>
         <property name="ellipsize">end</property>
         <binding name="label">
           <lookup name="procedure" type="GdnThreadInfo">
-            <lookup name="item">GtkListItem</lookup>
+            <lookup name="item">GtkColumnViewCell</lookup>
           </lookup>
         </binding>
       </object>
@@ -95,14 +95,14 @@
                     <property name="bytes"><![CDATA[
 <?xml version="1.0" encoding="UTF-8"?>
 <interface>
-  <template class="GtkListItem">
+  <template class="GtkColumnViewCell">
     <property name="child">
       <object class="GtkLabel">
         <property name="xalign">0</property>
         <property name="ellipsize">end</property>
         <binding name="label">
           <lookup name="state" type="GdnThreadInfo">
-            <lookup name="item">GtkListItem</lookup>
+            <lookup name="item">GtkColumnViewCell</lookup>
           </lookup>
         </binding>
       </object>
