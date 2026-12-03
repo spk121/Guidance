@@ -661,7 +661,12 @@ find_file (char **paths, const char *rel_path)
     {
       char *abs_path = g_build_filename (*path, rel_path, NULL);
       if (g_file_test (abs_path, G_FILE_TEST_IS_REGULAR))
-        return abs_path;
+        {
+          /* The directory may itself be relative, as with "-L lib". */
+          char *full = g_canonicalize_filename (abs_path, NULL);
+          g_free (abs_path);
+          return full;
+        }
       g_free (abs_path);
     }
   return NULL;
