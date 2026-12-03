@@ -1,6 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The Terminal page: what the program and the REPL have written, and
+  below it a prompt, an entry, and a menu of what was entered before.
+
+  The menu is empty here: guidance-terminal-view.c fills it as lines
+  are entered, each item naming the action terminal.recall.
+-->
 <interface>
   <requires lib="gtk" version="4.22"/>
+  <menu id="history_menu"/>
   <object class="GtkTextTagTable" id="text_tag_table">
     <child type="tag">
       <object class="GtkTextTag">
@@ -80,6 +88,15 @@
           <object class="GtkEntry" id="input_entry">
             <property name="hexpand">True</property>
             <property name="placeholder-text">Enter Guile commands here</property>
+            <signal name="activate" handler="activate_terminal_entry"/>
+            <!-- Ctrl+D, for end-of-file.  The capture phase sees it
+                 before the entry's own key bindings. -->
+            <child>
+              <object class="GtkEventControllerKey">
+                <property name="propagation-phase">capture</property>
+                <signal name="key-pressed" handler="entry_key_pressed"/>
+              </object>
+            </child>
             <style>
               <class name="monospace" />
             </style>
@@ -89,6 +106,7 @@
           <object class="GtkMenuButton" id="history_button">
             <property name="icon-name">pan-down-symbolic</property>
             <property name="tooltip-text">Recent entries</property>
+            <property name="menu-model">history_menu</property>
             <property name="sensitive">False</property>
           </object>
         </child>
