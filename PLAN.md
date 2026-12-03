@@ -1694,32 +1694,45 @@ the older ones.
 
 #### Wrong behavior, seen
 
-- [ ] **The Source page shows a file as it was first read.**  Seen:
+- [x] **The Source page shows a file as it was first read.**  Seen:
       edit the program, run it again, and the page still shows the
       old text, with the pause marked on what is now the wrong line.
       `gdn_source_view_show_location` keeps each file's text in a
       table for good and never reads the file again.  For a debugger
       this is the common case: edit, run again.
-- [ ] **The Source page cannot find modules under `-L`.**  Seen: with
+
+      Fixed: the page keeps only the file it shows, with the time
+      it was last changed and its size, and reads it again when
+      either differs.  A GUI test edits a program between two runs.
+- [x] **The Source page cannot find modules under `-L`.**  Seen: with
       `guidance -L dir main.scm`, a pause in `dir/shapes/area.scm`
       shows `area.scm:4` on the Backtrace page, but the Source page
       stays on `main.scm`.  The page reads `%load-path` once, when
       the window is made, before the REPL has applied `-L`.  A line
       breakpoint in such a file cannot be matched to it either.
-- [ ] **The history menu drops underscores.**  Seen: `(_pk_ 'a_b 1)`
+
+      Fixed: Guile's load path is read when a file is looked for,
+      not once at the start.  A GUI test pauses in a module under
+      `-L`.
+- [x] **The history menu drops underscores.**  Seen: `(_pk_ 'a_b 1)`
       is listed as `(pk 'ab 1)`.  A menu label takes `_` to mark a
       mnemonic.  `_break_` and `_pk_` are the two names most likely
       to be in the history.  `rebuild_history_menu` in
       `guidance-terminal-view.c` should double them.
 
+      Fixed: the labels double their underscores.  Seen: the menu
+      shows `(_pk_ 'a_b 1)`, and choosing it enters that.
+
 #### Memory and other resources
 
-- [ ] **`find_file` leaks a name for each directory it tries.**
+- [x] **`find_file` leaks a name for each directory it tries.**
       `guidance-source-view.c`: in the loop over the load path, the
       name built for a directory that does not have the file is not
       freed.  It runs for every breakpoint at every pause, as well
       as when a file is shown, for files named relative to the load
       path.
+
+      Fixed, with the Source page's other faults.
 - [ ] **Backtrace cells hold references in a circle.**
       `create_pair` in `guidance-backtrace-view.c` gives each
       button's handler a reference to the view and to its own list
@@ -1728,7 +1741,7 @@ the older ones.
       of, when a deep stack is followed by a shallow one, are
       leaked, widgets and all.  The handler needs no references:
       both outlive the button.
-- [ ] **The Environment page leaks a reference at every prompt, and
+- [x] **The Environment page leaks a reference at every prompt, and
       shows old values.**  `update_store` in
       `guidance-environment-view.c` runs at every prompt.  For each
       category already listed it takes a reference with
@@ -1736,6 +1749,10 @@ the older ones.
       values of entries in place, without telling the list model, so
       a category that has been opened goes on showing what it showed
       then; entries added later do not appear in it at all.
+
+      Fixed, in the rework of the environment classes: an update
+      replaces the rows that differ, and a category keeps its row,
+      so that it stays open.
 - [ ] **A program's error port leaves its descriptor open.**  The
       port type made in `marked_port_from_unix_input_fd`
       (`guidance-lisp.c`) has no close procedure.  A new one is
@@ -1764,7 +1781,7 @@ the older ones.
 
 #### Plain C mistakes
 
-- [ ] **Memory freed with the wrong function.**  `free` on memory
+- [x] **Memory freed with the wrong function.**  `free` on memory
       from `g_new0` (`free_pair`, backtrace view) and from
       `g_strdup_printf` (`index_bind`, trap view); `g_free` on
       strings from `scm_to_utf8_string`, which come from `malloc`
@@ -1773,26 +1790,35 @@ the older ones.
       has used `malloc` since 2.46, so these work, but they are
       wrong, and `guidance-frame-info.c` shows the right way beside
       them.
-- [ ] **An object's `finalize` is called as a plain function.**
+
+      Fixed in all four files.
+- [x] **An object's `finalize` is called as a plain function.**
       `finalize` in `guidance-environment-info.c` frees its list of
       children with `g_slist_free_full (..., finalize)`, where it
       should drop a reference.  A child that the list model of an
       opened category also holds would be freed under it, and then
       freed again.  Not reached today, only because a category is
       never removed.
-- [ ] **`time_string` never gives milliseconds, and neither it nor
+
+      Fixed: a category holds its entries in a list store, and
+      unrefs it.
+- [x] **`time_string` never gives milliseconds, and neither it nor
       `memory_string` is used.**  The test is `x < 0.0` where
       `x < 1.0` was meant, so a time under a second is printed as
       "0.005 s".  `memory_string` prints a `size_t` with `%ld`.
       Both are global names in `guidance-environment-info.c` with no
       callers; `(gdn lib)` does this work now.  Remove them.
-- [ ] **Properties are declared and never installed.**  The binding,
+
+      Fixed: both are removed.
+- [x] **Properties are declared and never installed.**  The binding,
       frame and trap info classes build `GParamSpec`s and do not
       call `g_object_class_install_properties`, so the properties do
       not exist, and their `get_property` code cannot run.  In
       `guidance-binding-info.c` the fifth is named "value", like the
       fourth.  Nothing uses them: remove them.
-- [ ] **A Scheme error can leave C by a long jump.**  Several
+
+      Fixed: removed from the three classes.
+- [x] **A Scheme error can leave C by a long jump.**  Several
       procedures allocate with GLib and then convert Scheme values
       with calls that can throw: `scm_to_int` in the source and
       module views, the conversions in `info_new_from_scm`.  What
@@ -1801,11 +1827,22 @@ the older ones.
       would unwind through GLib's main loop.  The data comes from
       `(gdn lib)`, which keeps to the agreed shapes, so this needs a
       bug there first.
-- [ ] **A slip in the Scheme side aborts the application.**
+
+      Fixed: the backtrace, the module list, a module's
+      procedures, the environment and a source location are checked
+      in full before anything is allocated, so that the conversions
+      cannot fail.  The trap list frees its rows through a dynwind
+      handler.  The environment is converted in the Guile thread, and
+      the GTK thread is given C data.
+- [x] **A slip in the Scheme side aborts the application.**
       `scm_update_backtrace_x` checks the shape of the backtrace
       with `g_assert`, and `gdn_environment_info_new_from_scm`
       asserts that a category is not empty.  A report in the
       Terminal would do.
+
+      Fixed: a backtrace of the wrong shape is a Scheme error,
+      which the REPL reports in the Terminal.  The assertion on an
+      empty category is gone.
 - [x] **Entering text can hang the window.**  `write_to_program`
       (`guidance-terminal-view.c`) writes to the program's standard
       input with a blocking `write` on the GTK thread.  If the
@@ -1825,33 +1862,53 @@ the older ones.
       leave the window answering, and the program reads them when
       it wakes.  The limit on one line's length is the terminal's,
       and stays.
-- [ ] **A source file that is not UTF-8 is not shown.**  The Source
+- [x] **A source file that is not UTF-8 is not shown.**  The Source
       page gives the file's bytes to the text buffer as they are.
       GTK refuses text that is not UTF-8 with a critical warning,
       and a NUL byte cuts the file short.  A program with a
       `coding:` line for Latin-1 would show an empty page.
-- [ ] **Scheme values are kept where the collector cannot see
+
+      Fixed: such a file is converted from the coding it declares
+      in its first two lines, and otherwise has its bad bytes
+      replaced.  Seen: a Latin-1 file with a `coding:` line shows
+      its accented letters.
+- [x] **Scheme values are kept where the collector cannot see
       them.**  `GdnLisp` stores ports and a thread as `SCM` in
       memory from GLib, which Guile's collector does not scan.  All
       but three are also held by a module, so they stay alive.  The
       three `original_*_port` fields are held by nothing else and
       used by nothing: remove them.
-- [ ] **Not portable beyond glibc.**  `redirect_standard_fds` assigns
+
+      Fixed: the three fields are removed, and a comment says that
+      any added must be held elsewhere too.
+- [x] **Not portable beyond glibc.**  `redirect_standard_fds` assigns
       to `stdout` and `stderr`, which only glibc allows.  `ptsname`
       is used from two threads; `ptsname_r` is the safe one.
-- [ ] **Small faults in reading the program's output.**  When
+
+      Fixed: the assignment is made only with the GNU C library;
+      elsewhere Guidance's own messages go to the Terminal.  The
+      four places that opened a pseudoterminal share one procedure,
+      which uses `ptsname_r` where the system has it.
+- [x] **Small faults in reading the program's output.**  When
       `read_text` meets end of file its source is removed but its
       id is kept, so removing it again later warns.  A byte that is
       not UTF-8, followed at the end of a read by the start of a
       character, has that character replaced rather than kept for
       the next read.
-- [ ] **Dead code.**  Five unused fields and the mode enum in
+
+      Fixed.  Seen: the bytes for "hi", a bad byte, and "é" split
+      across two writes come out as "hi", a replacement mark, and
+      "é".
+- [x] **Dead code.**  Five unused fields and the mode enum in
       `GdnApplication`; `_default`, a global without `static` or a
       prefix, and `gdn_application_get_default`, which nothing
       calls; `gdn_terminal_view_disconnect_lisp_ports`, likewise;
       the `#if 0` half of `guidance-environment-info.c`;
       `trap_info_new_from_trap_id`, global and without the `gdn_`
       prefix.
+
+      Fixed: all of it is removed, and
+      `gdn_trap_info_new_from_trap_id` has its prefix.
 
 #### The use of GTK
 
