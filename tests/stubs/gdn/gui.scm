@@ -97,7 +97,8 @@
   (let* ((item (car *script*))
          (input (if (procedure? item) (item) item)))
     (set! *script* (cdr *script*))
-    (log! 'input (car input))
+    ;; A test may send what is not an input at all.
+    (log! 'input (if (pair? input) (car input) input))
     input))
 
 (define (gdn-take-requests! lisp)

@@ -42,6 +42,7 @@
   #:use-module (gdn ports)
   #:use-module (gdn widgets)
   #:use-module (ice-9 format)
+  #:use-module (ice-9 match)
   #:use-module ((rnrs io ports) #:select (make-custom-textual-output-port))
   #:use-module (ice-9 suspendable-ports)
   #:use-module (srfi srfi-1)
@@ -522,11 +523,19 @@ to the Source page."
   (gdn-set-source-breakpoints! *gdn-source-view* (line-breakpoints)))
 
 (define (refresh-views!)
-  "Updates the information pages of the GUI."
-  (gdn-update-environments! *gdn-environment-view* (gdn-get-environment))
-  (refresh-traps!)
-  (gdn-update-threads! *gdn-thread-view* (thread-rows))
-  (refresh-modules!))
+  "Updates the information pages of the GUI.  This does not fail: a
+page that cannot be brought up to date is reported, and the others are
+still done.  The program can leave Guile in a state that one of them
+cannot read, as with a load path that is not a list."
+  (for-each
+   print-error-on-exception
+   (list (lambda ()
+           (gdn-update-environments! *gdn-environment-view*
+                                     (gdn-get-environment)))
+         refresh-traps!
+         (lambda ()
+           (gdn-update-threads! *gdn-thread-view* (thread-rows)))
+         refresh-modules!)))
 
 (define (enable-trap-hooks!)
   "Guile only checks traps when the VM trace level is positive.
@@ -555,6 +564,9 @@ error."
       (error "No such module" module-name-string))
     (unless variable
       (error "No such procedure" symbol-string))
+    (unless (and (variable-bound? variable)
+                 (procedure? (variable-ref variable)))
+      (error "Not a procedure" symbol-string))
     (values variable symbol)))
 
 (define (add-binding-trap! variable name)
@@ -620,12 +632,26 @@ the load path, stay as they are."
   (show-program-source!)
   (say "~&Press Run (F5) to run ~a.~%" (program-name)))
 
+(define (request-well-formed? request)
+  "True if REQUEST is one of the requests that process-request handles,
+with arguments of the right types."
+  (match request
+    (('add-proc-trap (? procedure?)) #t)
+    (('add-proc-trap-by-name (? string?) (? string?)) #t)
+    (('add-source-trap (? string?) (? exact-integer? line)) (>= line 1))
+    (((or 'enable-trap 'disable-trap 'delete-trap) (? exact-integer?)) #t)
+    (('module-procedures (? string?)) #t)
+    (('set-program (? string?)) #t)
+    (('select-frame (? exact-integer?)) #t)
+    (_ #f)))
+
 (define (process-request request)
   "Handles one request from the GUI.  A request is a list whose first
-element says what it is."
+element says what it is.  One that is not as it should be is reported
+and otherwise ignored."
   (print-error-on-exception
    (lambda ()
-     (case (car request)
+     (case (and (request-well-formed? request) (car request))
        ;; (add-proc-trap PROCEDURE)
        ((add-proc-trap)
         (report-new-trap (add-trap-at-procedure-call! (cadr request))))
@@ -664,7 +690,7 @@ element says what it is."
                     index
                     (frame-location (list-ref frames index))))))
        (else
-        (say-error "Unknown request ~s~%" request))))))
+        (say-error "~&Unknown request ~a~%" (gdn-object->string request)))))))
 
 (define (process-requests!)
   "Handles any requests queued by the GUI."
@@ -677,14 +703,27 @@ element says what it is."
         (enable-trap-hooks!))
       (refresh-traps!))))
 
+(define (input-well-formed? input)
+  "True if INPUT is a list (ACTION DATA), as gdn-get-user-input should
+return, with a string for the expression of an eval."
+  (match input
+    (('eval (? string?)) #t)
+    (('eval _) #f)
+    (((? symbol?) _) #t)
+    (_ #f)))
+
 (define (get-action)
   "Waits for the operator's next action, handling any requests that
-arrive in the meantime.  Returns a list (ACTION DATA)."
+arrive in the meantime.  Returns a list (ACTION DATA).  An input that
+is not such a list is reported and otherwise ignored."
   (let loop ()
     (process-requests!)
     (let ((input (gdn-get-user-input *gdn-lisp*)))
       (process-requests!)
       (cond
+       ((not (input-well-formed? input))
+        (say-error "~&Unknown input ~a~%" (gdn-object->string input))
+        (loop))
        ((eq? (car input) 'wake)
         ;; The GUI also wakes the REPL when the operator presses Stop
         ;; while the program is paused.  The async it sent with that
@@ -1179,7 +1218,7 @@ the program was; it has been unwound, so expressions are evaluated at \
 the top level.~%")
     (say "When ready, press the Stop button to return to the REPL.~%")
     (let loop ()
-      (print-error-on-exception refresh-views!)
+      (refresh-views!)
       (show-prompt "error>")
       (let* ((input (get-user-input))
              (action (car input))
@@ -1690,7 +1729,7 @@ at one place."
        (gdn-update-backtrace! *gdn-backtrace-view* frames
                               (*pause-top-frame?*))))
     (let loop ()
-      (print-error-on-exception refresh-views!)
+      (refresh-views!)
       (show-prompt prompt)
       (let* ((input (get-user-input))
              (action (car input))

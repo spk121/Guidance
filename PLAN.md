@@ -2367,7 +2367,7 @@ nothing answers:
       Fixed: each SRFI is used on its own, and one that cannot be is
       reported: "guidance: there is no SRFI 9999 to use". The REPL
       starts, with the others in use.
-- [ ] **A request or an input of the wrong shape.**  The request
+- [x] **A request or an input of the wrong shape.**  The request
       `(set-program 42)` is stored and ends the REPL at the next
       prompt, in `basename`; the input `(eval 42)` ends it in
       `open-input-string`.  A request that is `42` or `()`, or
@@ -2375,6 +2375,15 @@ nothing answers:
       a raw error from `car` or a breakpoint at line -3.  C sends
       none of these today.  And `(set! %load-path 42)` at the prompt
       ends the REPL where the pages are refreshed.
+
+      Fixed: a request is checked against the requests there are, with
+      the types of their arguments, before anything is done with it, and
+      an input likewise; what does not fit is reported, "Unknown request
+      (set-program 42)", and ignored.  A line below 1 is such a request.
+      A trap by name on what is not a procedure is refused.  Each page
+      is refreshed on its own, and one that fails is reported while the
+      others are done; so with a load path of 42 the REPL says so at
+      each prompt, and goes on.
 
 What goes wrong and is survived:
 

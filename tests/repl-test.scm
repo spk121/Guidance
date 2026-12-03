@@ -1973,6 +1973,58 @@ cannot be printed"))
   (check "says so" (output-contains? "guidance: there is no SRFI 9999"))
   (check "the others are used" (output-contains? "→ (2 . 1)")))
 
+(define (requests input . requests)
+  "A script element that queues each of REQUESTS, whatever it is, then
+sends INPUT."
+  (lambda ()
+    (for-each push-request! requests)
+    input))
+
+(define-test "misuse: requests of the wrong shape"
+  (run-repl (list (requests '(wake #f)
+                            42
+                            '()
+                            '(set-program 42)
+                            '(set-program)
+                            '(add-source-trap "/nonexistent.scm" -3)
+                            '(add-source-trap 42 1)
+                            '(add-proc-trap car cdr)
+                            '(delete-trap "x")
+                            '(select-frame 1.5)
+                            '(module-procedures 42))
+                  (requests '(wake #f)
+                            '(add-proc-trap-by-name "(guile)" "%load-path")
+                            '(delete-trap 9999))
+                  '(eval "'alive")
+                  '(quit 0)))
+  (check "each is reported" (= 10 (count-occurrences "Unknown request")))
+  (check "a trap is not set on what is not a procedure"
+         (output-contains? "Not a procedure"))
+  (check "no trap was made" (null? (list-traps)))
+  (check "the REPL goes on" (output-contains? "→ alive")))
+
+(define-test "misuse: inputs of the wrong shape"
+  (run-repl (list '(eval 42)
+                  42
+                  '()
+                  '(run)
+                  '("eval" "1")
+                  '(eval "'alive")
+                  '(quit 0)))
+  (check "each is reported" (= 5 (count-occurrences "Unknown input")))
+  (check "the REPL goes on" (output-contains? "→ alive")))
+
+(define-test "misuse: a load path that is not a list"
+  (let ((saved %load-path))
+    (dynamic-wind
+      (lambda () #t)
+      (lambda ()
+        (run-repl (list '(eval "(set! %load-path 42)")
+                        '(eval "'alive")
+                        '(quit 0))))
+      (lambda () (set! %load-path saved))))
+  (check "the REPL goes on" (output-contains? "→ alive")))
+
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 (format #t "~%~a known failure~:p, not counted~%" *known-failures*)
