@@ -84,10 +84,16 @@ does no harm.  Without a command, the image starts a shell with
 
     docker run --rm -it ghcr.io/spk121/guidance
 
-The image is published by `.github/workflows/package.yml` when a tag
-is pushed, under the tag's name, and when the workflow is run by hand
-from the Actions page, as `sha-<commit>` for a branch.  `latest` is
-the last tag, or the last run by hand on the default branch.
+The image is published by `.github/workflows/package.yml` when a
+release tag, such as `v0.2.1`, is pushed, under the tag's name; the
+workflow can also be run by hand from the Actions page for a tag that
+exists.  `latest` is the last release published.  Where an image was
+built can be checked with
+`gh attestation verify oci://ghcr.io/spk121/guidance:TAG --owner spk121`.
+
+A release also has its source tarball, checked by `meson dist`, with
+a checksum, attached to it on GitHub by
+`.github/workflows/release.yml`.
 
 Running
 -------

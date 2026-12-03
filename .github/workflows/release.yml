@@ -1,0 +1,122 @@
+# Makes the source tarball of a release, checks it, signs it, and
+# attaches it to the GitHub release of its tag, with the release's
+# entry in NEWS as the notes.
+#
+# It runs when a release tag is pushed, and when asked for by hand,
+# from the Actions page (Release, Run workflow), for a tag that
+# already exists.
+#
+# `meson dist' makes the tarball from what the tag holds, then unpacks
+# it, builds it, runs its tests and installs it; so a tarball that is
+# attached has done all of that.
+#
+# The signature needs two secrets of the repository, GPG_PRIVATE_KEY
+# and GPG_PASSPHRASE.  Without them the release is made all the same,
+# with the tarball and its checksum and no signature.
+
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag to release (it must already exist)'
+        required: true
+
+permissions:
+  contents: write   # to make the release and attach files to it
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  release:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            meson ninja-build gcc pkg-config gettext \
+            libgtk-4-dev guile-3.0 guile-3.0-dev \
+            desktop-file-utils appstream-util \
+            xvfb xdotool
+
+      - name: Configure
+        run: meson setup _build
+
+      # A tag v0.2.1 has to be of the tree whose meson.build says
+      # 0.2.1 and whose NEWS has an entry for it.  The entry becomes
+      # the release's notes, with each paragraph on one line, since
+      # GitHub breaks the lines of a release's notes where they break.
+      # A release that NEWS calls an alpha, a
+      # beta or a candidate is marked as a pre-release.
+      - name: Check the version, and take the notes from NEWS
+        id: notes
+        run: |
+          version=$(meson introspect _build --projectinfo | jq -r .version)
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::the tag is $TAG, but meson.build says $version"
+            exit 1
+          fi
+          awk -v v="$version" '
+            function flush() { if (buf != "") print buf; buf = "" }
+            /^[0-9]+\.[0-9]+\.[0-9]+ \(/ { on = ($1 == v); if (on) heading = $0; next }
+            !on || /^-+$/ { next }
+            /^$/ { flush(); print ""; next }
+            /^\* / { flush(); buf = $0; next }
+            { sub(/^ +/, ""); buf = (buf == "" ? $0 : buf " " $0) }
+            END { flush(); if (heading == "") exit 1; print heading > "/dev/stderr" }
+          ' NEWS > notes.md 2> heading.txt || {
+            echo "::error::NEWS has no entry for $version"
+            exit 1
+          }
+          if grep -Eiq 'alpha|beta|candidate' heading.txt; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          cat heading.txt notes.md
+
+      - name: Make and check the tarball
+        run: meson dist -C _build
+
+      - name: Upload the test log
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: testlog (release)
+          path: _build/meson-private/dist-build/meson-logs/testlog.txt
+
+      - name: Import the signing key
+        continue-on-error: true
+        uses: crazy-max/ghaction-import-gpg@v7
+        with:
+          gpg_private_key: ${{ secrets.GPG_PRIVATE_KEY }}
+          passphrase: ${{ secrets.GPG_PASSPHRASE }}
+
+      - name: Sign the tarball
+        continue-on-error: true
+        run: gpg --armor --detach-sign _build/meson-dist/guidance-${{ steps.notes.outputs.version }}.tar.xz
+
+      # A file that is not there, as the signature may not be, is
+      # passed over.
+      - name: Attach to the release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ env.TAG }}
+          name: Guidance ${{ steps.notes.outputs.version }}
+          body_path: notes.md
+          prerelease: ${{ steps.notes.outputs.prerelease }}
+          files: |
+            _build/meson-dist/guidance-${{ steps.notes.outputs.version }}.tar.xz
+            _build/meson-dist/guidance-${{ steps.notes.outputs.version }}.tar.xz.sha256sum
+            _build/meson-dist/guidance-${{ steps.notes.outputs.version }}.tar.xz.asc
