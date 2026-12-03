@@ -278,15 +278,26 @@ gdn_lisp_get_default_thread (GdnLisp *self)
   return self->default_thread;
 }
 
+/* Guile's load path as it is now, as a NULL-terminated array to be
+ * freed with g_strfreev.  It can be called from any thread that is in
+ * Guile mode, as the GTK thread is.  A program can set %load-path to
+ * anything; whatever is not a list of strings is passed over, so that
+ * no Scheme error arises here. */
 char **
 gdn_lisp_get_paths (void)
 {
-  SCM           path = scm_vector (scm_c_eval_string ("%load-path"));
+  static SCM    load_path_var = SCM_BOOL_F;
   GStrvBuilder *builder = g_strv_builder_new ();
-  for (size_t i = 0; i < scm_c_vector_length (path); i++)
+
+  if (scm_is_false (load_path_var))
+    load_path_var = scm_c_public_lookup ("guile", "%load-path");
+  for (SCM path = scm_variable_ref (load_path_var); scm_is_pair (path);
+       path = scm_cdr (path))
     {
       char *str;
-      str = scm_to_utf8_string (scm_c_vector_ref (path, i));
+      if (!scm_is_string (scm_car (path)))
+        continue;
+      str = scm_to_utf8_string (scm_car (path));
       g_strv_builder_add (builder, str);
       free (str);
     }

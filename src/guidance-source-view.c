@@ -16,19 +16,26 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+/* For the nanoseconds of a file's time, st_mtim, which is POSIX but
+ * not ISO C. */
+#define _GNU_SOURCE
 #include "guidance-source-view.h"
 #include "guidance-xgtk.h"
 #include "guidance-lisp.h"
+#include <glib/gstdio.h>
 
 struct _GdnSourceView
 {
   GtkBox       parent_instance;
   GtkTextView *source_view;
   GtkLabel *   source_label;
-  GHashTable * contents;
-  GSList *     prefixes;
   char *       rel_path; /* The file as it was named */
   char *       abs_path; /* The file shown, or NULL */
+  /* When the file shown was last changed, and its size, as they were
+   * when it was read; see file_changed. */
+  gint64       mtime_sec;
+  gint64       mtime_nsec;
+  gint64       size;
   GtkTextMark *location_mark;
   GtkWidget *  gutter;      /* Line numbers and breakpoint marks */
   GPtrArray *  breakpoints; /* of SourceBreakpoint */
@@ -61,7 +68,7 @@ G_DEFINE_TYPE (GdnSourceView, gdn_source_view, GTK_TYPE_BOX)
 // DECLARATIONS
 ////////////////////////////////////////////////////////////////
 
-static char *   find_file (GSList *prefixes, const char *rel_path);
+static char *   find_file (char **paths, const char *rel_path);
 static gboolean scroll_onscreen (gpointer user_data);
 static void     source_breakpoint_free (gpointer data);
 static void     gutter_draw (GtkDrawingArea *area,
@@ -137,14 +144,8 @@ static void
 gdn_source_view_init (GdnSourceView *self)
 {
   gtk_widget_init_template (GTK_WIDGET (self));
-  self->contents =
-      g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_free);
   self->rel_path = NULL;
   self->abs_path = NULL;
-
-  char **paths = gdn_lisp_get_paths ();
-  gdn_source_view_set_paths (self, (const char **) paths);
-  g_strfreev (paths);
 
   GtkTextBuffer *buf;
   GtkTextIter    start;
@@ -238,18 +239,95 @@ set_breakpoints (GdnSourceView *self, GPtrArray *breakpoints)
 // METHODS
 ////////////////////////////////////////////////////////////////
 
-void
-gdn_source_view_set_paths (GdnSourceView *self, const char **paths)
+/* Reads when the file PATH was last changed, and its size.  Returns
+ * FALSE if it cannot be read. */
+static gboolean
+file_stamp (const char *path, gint64 *sec, gint64 *nsec, gint64 *size)
 {
-  if (self->prefixes != (GSList *) NULL)
-    g_slist_free_full (self->prefixes, g_free);
-  self->prefixes = (GSList *) NULL;
-  int i = 0;
-  while (paths[i] != NULL)
+  GStatBuf st;
+
+  if (g_stat (path, &st) != 0)
+    return FALSE;
+  *sec = st.st_mtim.tv_sec;
+  *nsec = st.st_mtim.tv_nsec;
+  *size = st.st_size;
+  return TRUE;
+}
+
+/* True if the file shown has changed since it was read, or cannot be
+ * looked at.  A program is edited and run again without Guidance being
+ * left; the page must then show the file as it now is, not as it
+ * was. */
+static gboolean
+file_changed (GdnSourceView *self)
+{
+  gint64 sec, nsec, size;
+
+  return !file_stamp (self->abs_path, &sec, &nsec, &size)
+         || sec != self->mtime_sec || nsec != self->mtime_nsec
+         || size != self->size;
+}
+
+/* The coding that the first two lines of DATA name, in the way of
+ * Emacs that Guile follows, as in ";; -*- coding: latin-1 -*-"; or
+ * NULL.  To be freed. */
+static char *
+declared_coding (const char *data, gsize len)
+{
+  gsize       end = 0;
+  const char *found;
+
+  for (int lines = 0; end < len && lines < 2; end++)
+    if (data[end] == '\n')
+      lines++;
+  found = g_strstr_len (data, end, "coding:");
+  if (found == NULL)
+    return NULL;
+  found += strlen ("coding:");
+  while (found < data + end && (*found == ' ' || *found == '\t'))
+    found++;
+
+  const char *stop = found;
+  while (stop < data + end
+         && (g_ascii_isalnum (*stop) || *stop == '-' || *stop == '_'
+             || *stop == '.'))
+    stop++;
+  return stop > found ? g_strndup (found, stop - found) : NULL;
+}
+
+/* The text of a source file whose LEN bytes are DATA, as UTF-8 that a
+ * text buffer will take, to be freed.  A text buffer refuses anything
+ * else outright, and the page would be empty.  A file that is not
+ * UTF-8 is converted from the coding it declares, if it declares one
+ * that is known; failing that, each byte that is not UTF-8, and each
+ * NUL, is replaced. */
+static char *
+source_text (const char *data, gsize len)
+{
+  char *coding, *text = NULL;
+
+  if (g_utf8_validate (data, len, NULL))
+    return g_strndup (data, len);
+  coding = declared_coding (data, len);
+  if (coding != NULL)
     {
-      self->prefixes = g_slist_append (self->prefixes, g_strdup (paths[i]));
-      i++;
+      text = g_convert (data, len, "UTF-8", coding, NULL, NULL, NULL);
+      if (text == NULL)
+        {
+          /* Emacs has names with hyphens that the converter knows
+           * without: latin-1 is LATIN1 to it. */
+          char **parts = g_strsplit_set (coding, "-_", -1);
+          char * plain = g_strjoinv ("", parts);
+          text = g_convert (data, len, "UTF-8", plain, NULL, NULL, NULL);
+          g_free (plain);
+          g_strfreev (parts);
+        }
     }
+  g_free (coding);
+  if (text != NULL && g_utf8_validate (text, -1, NULL))
+    return text;
+  g_free (text);
+  return g_utf8_make_valid (data, len);
 }
 
 /* Shows LINE (1-based) and COL (0-based) of the file REL_PATH, which
@@ -262,36 +340,56 @@ gdn_source_view_show_location (GdnSourceView *self,
                                int            line,
                                int            col)
 {
-  g_assert (self->contents != NULL);
   GtkTextBuffer *buf = gtk_text_view_get_buffer (self->source_view);
 
   if (rel_path == NULL || *rel_path == '\0')
     return FALSE;
 
-  /* Load up the file unless it is already shown. */
-  if (g_strcmp0 (rel_path, self->rel_path) != 0)
+  /* Read the file, unless it is shown already and has not changed
+   * since. */
+  if (g_strcmp0 (rel_path, self->rel_path) != 0 || file_changed (self))
     {
-      char *abs_path = find_file (self->prefixes, rel_path);
-      char *text;
+      /* Guile's load path as it is now: the REPL adds the directories
+       * of -L to it after the window is made, and a program can add
+       * more. */
+      char ** paths = gdn_lisp_get_paths ();
+      char *  abs_path = find_file (paths, rel_path);
+      char *  data, *text;
+      gsize   len;
+      gint64  sec = 0, nsec = 0, size = 0;
 
+      g_strfreev (paths);
       if (abs_path == NULL)
         return FALSE;
-      if (!(text = g_hash_table_lookup (self->contents, abs_path)))
+      /* The time is read before the file: if the file changes between
+       * the two, the next look finds it changed, and reads it again. */
+      file_stamp (abs_path, &sec, &nsec, &size);
+      if (!g_file_get_contents (abs_path, &data, &len, NULL))
         {
-          if (!g_file_get_contents (abs_path, &text, NULL, NULL))
-            {
-              g_free (abs_path);
-              return FALSE;
-            }
-          g_hash_table_insert (self->contents, g_strdup (abs_path), text);
+          g_free (abs_path);
+          return FALSE;
         }
+      text = source_text (data, len);
+      g_free (data);
       gtk_text_buffer_set_text (buf, text, -1);
+      g_free (text);
+
       g_free (self->rel_path);
       self->rel_path = g_strdup (rel_path);
       g_free (self->abs_path);
       self->abs_path = abs_path;
+      self->mtime_sec = sec;
+      self->mtime_nsec = nsec;
+      self->size = size;
       gtk_label_set_text (self->source_label, abs_path);
       gutter_update_width (self);
+
+      /* For the tests, which cannot see the page. */
+      char *note = g_strdup_printf ("[source %s, %" G_GSIZE_FORMAT
+                                    " bytes]\n",
+                                    abs_path, len);
+      xgtk_transcribe (note);
+      g_free (note);
     }
 
   /* Remove any old highlighting */
@@ -525,22 +623,22 @@ gutter_draw (G_GNUC_UNUSED GtkDrawingArea *area,
   g_object_unref (layout);
 }
 
+/* The full name of the file REL_PATH, which may be absolute, relative
+ * to the current directory, or relative to one of the directories
+ * PATHS, a NULL-terminated array; or NULL if there is no such file.
+ * To be freed. */
 static char *
-find_file (GSList *_prefixes, const char *rel_path)
+find_file (char **paths, const char *rel_path)
 {
-  GSList *prefix = _prefixes;
-  char *  abs_path;
-
   if (g_file_test (rel_path, G_FILE_TEST_IS_REGULAR))
     return g_canonicalize_filename (rel_path, NULL);
 
-  while (prefix != NULL)
+  for (char **path = paths; path != NULL && *path != NULL; path++)
     {
-      abs_path = g_build_filename (prefix->data, rel_path, NULL);
+      char *abs_path = g_build_filename (*path, rel_path, NULL);
       if (g_file_test (abs_path, G_FILE_TEST_IS_REGULAR))
         return abs_path;
-
-      prefix = prefix->next;
+      g_free (abs_path);
     }
   return NULL;
 }
@@ -624,13 +722,15 @@ set_breakpoints_on_main (gpointer data)
 
   /* Find each file as the shown file is found, so that they can be
    * compared. */
+  char **paths = gdn_lisp_get_paths ();
   for (guint i = 0; i < update->breakpoints->len; i++)
     {
       SourceBreakpoint *bp = g_ptr_array_index (update->breakpoints, i);
-      char *            abs_path = find_file (self->prefixes, bp->abs_path);
+      char *            abs_path = find_file (paths, bp->abs_path);
       g_free (bp->abs_path);
       bp->abs_path = abs_path;
     }
+  g_strfreev (paths);
   set_breakpoints (self, g_steal_pointer (&update->breakpoints));
   return G_SOURCE_REMOVE;
 }
