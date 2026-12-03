@@ -628,8 +628,18 @@ RANGES in the procedure whose code begins at CODE."
 
 (define* (gdn-trap-at-line file user-line handler #:optional (current-frames '()))
   "Creates an enabled low-level trap that calls HANDLER with the frame
-whenever execution reaches USER-LINE (1-based) of FILE, an absolute
-path.
+whenever execution reaches USER-LINE (1-based) of FILE.
+
+FILE must be an absolute path, as `canonicalize-path' gives.  Compiled
+code records the file it came from, and a trap belongs to the code
+whose record is FILE: either the same string, or, for a library that
+is recorded relative to the load path, the file found there.  A
+relative path would be compared as it stands and match little or
+nothing, so the trap would be made and never fire.  It is refused,
+with a wrong-type-arg error, as is anything that is not a string.
+
+USER-LINE must be an exact integer of 1 or more, and HANDLER a
+procedure.
 
 CURRENT-FRAMES are the frames of a paused program.  Those already at
 the line will return into it when the program resumes; that is not
