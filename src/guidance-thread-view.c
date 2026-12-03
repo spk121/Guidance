@@ -21,38 +21,27 @@
 #include "guidance-xgtk.h"
 
 /* The Threads page: the program's main thread, which runs it, and the
- * threads it started.  The REPL makes the rows. */
+ * threads it started.  The REPL makes the rows.
+ *
+ * All of the page is in thread-view.ui: the list, its columns, and the
+ * cells, which are bound there to the properties of GdnThreadInfo.
+ * What is left for C is to register the types that the markup names,
+ * and to take new rows from the REPL. */
 struct _GdnThreadView
 {
   GtkBox parent_instance;
 
-  GtkColumnView *      column_view;
-  GtkColumnViewColumn *name_col;
-  GtkColumnViewColumn *procedure_col;
-  GtkColumnViewColumn *state_col;
-
-  GListStore *store;
+  GListStore *store; /* of GdnThreadInfo; made in thread-view.ui */
 };
 
 G_DEFINE_TYPE (GdnThreadView, gdn_thread_view, GTK_TYPE_BOX)
 
-////////////////////////////////////////////////////////////////
-// DECLARATIONS
-////////////////////////////////////////////////////////////////
-
 static SCM scm_thread_view_type = SCM_BOOL_F;
-
-typedef const char *(*text_getter_t) (GdnThreadInfo *info);
-
-static void add_text_column (GtkColumnViewColumn *col, text_getter_t getter);
 
 ////////////////////////////////////////////////////////////////
 // INITIALIZATION
 ////////////////////////////////////////////////////////////////
 
-/* The lists are kept until the object is finalized, not let go of
- * here: the REPL thread reads them, to hand them new rows, and may do
- * so after the window has closed. */
 static void
 gdn_thread_view_dispose (GObject *object)
 {
@@ -60,6 +49,9 @@ gdn_thread_view_dispose (GObject *object)
   G_OBJECT_CLASS (gdn_thread_view_parent_class)->dispose (object);
 }
 
+/* The list is kept until here, not let go of in dispose: the REPL
+ * thread reads it, to hand it new rows, and may do so after the window
+ * has closed. */
 static void
 gdn_thread_view_finalize (GObject *object)
 {
@@ -77,87 +69,27 @@ gdn_thread_view_class_init (GdnThreadViewClass *klass)
   G_OBJECT_CLASS (klass)->dispose = gdn_thread_view_dispose;
   G_OBJECT_CLASS (klass)->finalize = gdn_thread_view_finalize;
 
+  /* The markup names this type, which must be known before it is
+   * read. */
+  g_type_ensure (GDN_THREAD_INFO_TYPE);
   gtk_widget_class_set_template_from_resource (
       widget_class, "/com/lonelycactus/Guidance/gtk/thread-view.ui");
-
-#define BIND(x)                                                                \
-  gtk_widget_class_bind_template_child (widget_class, GdnThreadView, x)
-
-  BIND (column_view);
-  BIND (name_col);
-  BIND (procedure_col);
-  BIND (state_col);
-
-#undef BIND
+  /* The list is named so that init can ask for it, but not stored in
+   * the object for us: see gdn_thread_view_init. */
+  gtk_widget_class_bind_template_child_full (widget_class, "store", FALSE, 0);
 }
 
 static void
 gdn_thread_view_init (GdnThreadView *self)
 {
   gtk_widget_init_template (GTK_WIDGET (self));
-  self->store = g_list_store_new (GDN_THREAD_INFO_TYPE);
 
-  GtkNoSelection *selection =
-      gtk_no_selection_new (G_LIST_MODEL (g_object_ref (self->store)));
-  gtk_column_view_set_model (self->column_view,
-                             GTK_SELECTION_MODEL (selection));
-  g_object_unref (selection);
-  add_text_column (self->name_col, gdn_thread_info_get_name);
-  add_text_column (self->procedure_col, gdn_thread_info_get_procedure);
-  add_text_column (self->state_col, gdn_thread_info_get_state);
-}
-
-////////////////////////////////////////////////////////////////
-// SIGNAL HANDLERS
-////////////////////////////////////////////////////////////////
-
-static void
-text_setup (G_GNUC_UNUSED GtkListItemFactory *factory,
-            GtkListItem *                     list_item,
-            G_GNUC_UNUSED gpointer            user_data)
-{
-  GtkLabel *label = GTK_LABEL (gtk_label_new (NULL));
-
-  gtk_label_set_xalign (label, 0);
-  gtk_label_set_ellipsize (label, PANGO_ELLIPSIZE_END);
-  gtk_list_item_set_child (list_item, GTK_WIDGET (label));
-}
-
-static void
-text_bind (G_GNUC_UNUSED GtkListItemFactory *factory,
-           GtkListItem *                     list_item,
-           gpointer                          user_data)
-{
-  text_getter_t  getter = (text_getter_t) user_data;
-  GtkLabel *     label = GTK_LABEL (gtk_list_item_get_child (list_item));
-  GdnThreadInfo *info = GDN_THREAD_INFO (gtk_list_item_get_item (list_item));
-
-  gtk_label_set_text (label, getter (info));
-}
-
-static void
-text_unbind (G_GNUC_UNUSED GtkListItemFactory *factory,
-             GtkListItem *                     list_item,
-             G_GNUC_UNUSED gpointer            user_data)
-{
-  gtk_label_set_text (GTK_LABEL (gtk_list_item_get_child (list_item)), "");
-}
-
-////////////////////////////////////////////////////////////////
-// HELPER FUNCTIONS
-////////////////////////////////////////////////////////////////
-
-/* Makes COL show the text that GETTER returns for each row. */
-static void
-add_text_column (GtkColumnViewColumn *col, text_getter_t getter)
-{
-  GtkListItemFactory *factory = gtk_signal_list_item_factory_new ();
-
-  g_signal_connect (factory, "setup", G_CALLBACK (text_setup), NULL);
-  g_signal_connect (factory, "bind", G_CALLBACK (text_bind), getter);
-  g_signal_connect (factory, "unbind", G_CALLBACK (text_unbind), NULL);
-  gtk_column_view_column_set_factory (col, factory);
-  g_object_unref (factory);
+  /* The view's own reference to the list that the markup made.  A
+   * child that the template stores in the object is let go of when
+   * the template is disposed of, and this must outlast that; see
+   * finalize. */
+  self->store = g_object_ref (G_LIST_STORE (gtk_widget_get_template_child (
+      GTK_WIDGET (self), GDN_TYPE_THREAD_VIEW, "store")));
 }
 
 ////////////////////////////////////////////////////////////////

@@ -2019,6 +2019,15 @@ values from a row's object into widgets by calling getters.
 The plan is to redo it in GTK 4's preferred idiom, as a piece of work
 of its own:
 
+- Name each page in `guidance-window.ui` as a widget of its own
+  type.  The file layout is already the usual one: one `.ui` file for
+  each widget built from a template, and one for the window.  What
+  is dated is how they are joined.  The window's markup has empty
+  boxes where the pages go, and `gdn_application_window_init` makes
+  each page with `g_object_new` and puts it in its box.  The usual
+  way is `<object class="GdnTerminalView" id="terminal_view"/>` in
+  the window's markup, with `g_type_ensure` for the type in the
+  window's `class_init` so that it is known when the markup is read.
 - Give the row objects (frame, binding, trap, thread, module,
   environment entry) properties that notify, and bind widgets to them
   in the `.ui` files with `GtkBuilderListItemFactory`.  Most of the
@@ -2036,5 +2045,45 @@ of its own:
 - Replace `GtkShortcutsWindow`, deprecated from GTK 4.18, when the
   minimum version allows what replaces it.
 
-This changes nothing that an operator sees, sorting apart.  It is not
-started.
+This changes nothing that an operator sees, sorting apart.
+
+It is done a page at a time, each a commit that leaves the page
+looking and working as before:
+
+- [x] **Threads.**  The first, as the pattern for the rest.
+      `GdnThreadInfo` has three properties, set when a row is made;
+      `thread-view.ui` has the list, its columns, and a
+      `GtkBuilderListItemFactory` for each column, whose label is
+      bound to a property; and `guidance-window.ui` names the page.
+      `guidance-thread-view.c` has no `setup`, `bind` or `unbind`
+      left, and no fields for its columns: only the registering of
+      the types that the markup names, and the taking of new rows
+      from the REPL.
+- [ ] Traps.
+- [ ] Environment.
+- [ ] Modules.
+- [ ] Backtrace.
+- [ ] Source, Terminal and Peek, which have no lists: only their
+      naming in `guidance-window.ui`.
+
+What the first page taught:
+
+- It is not less to read.  The C of the view fell from 212 lines to
+  143, but a row object's properties take some fifty lines to
+  declare, and each column's cell is twenty lines of markup, three
+  times over for three columns that differ in one word.  The gain is
+  in kind, not in size: what a cell shows is stated in one place,
+  and cannot be half set, as a `bind` that forgets a case can.
+- A list made in the markup must be kept by the view with a
+  reference of its own, taken in `init`.  A child that the template
+  stores in the object is let go of when the template is disposed
+  of, and the REPL thread still reads the list after that; see
+  `guidance-xgtk.h`.  To ask for it by name, the class must name it
+  with `gtk_widget_class_bind_template_child_full`, with no place in
+  the object to store it; without that, asking returns nothing.
+- A cell's markup uses `GtkListItem` as its template class.  That
+  holds from GTK 4.10, which Guidance asks for, to 4.14, where a
+  column view's cells are still list items underneath.
+- The page brought its own scrolled window, and the window had put
+  it inside another; naming the page in the window's markup removed
+  the outer one.

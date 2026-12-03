@@ -31,11 +31,72 @@ struct _GdnThreadInfo
 
 G_DEFINE_TYPE (GdnThreadInfo, gdn_thread_info, G_TYPE_OBJECT)
 
+/* The three are properties so that the cells of the Threads page can
+ * be bound to them in thread-view.ui.  They are set when a row is
+ * made and do not change: the REPL sends a new list of rows. */
+enum
+{
+  PROP_0,
+  PROP_NAME,
+  PROP_PROCEDURE,
+  PROP_STATE,
+  N_PROPS
+};
+
+static GParamSpec *properties[N_PROPS];
+
+static void
+gdn_thread_info_get_property (GObject *   object,
+                              guint       property_id,
+                              GValue *    value,
+                              GParamSpec *pspec)
+{
+  GdnThreadInfo *self = GDN_THREAD_INFO (object);
+
+  switch (property_id)
+    {
+    case PROP_NAME:
+      g_value_set_string (value, self->name);
+      break;
+    case PROP_PROCEDURE:
+      g_value_set_string (value, self->procedure);
+      break;
+    case PROP_STATE:
+      g_value_set_string (value, self->state);
+      break;
+    default:
+      G_OBJECT_WARN_INVALID_PROPERTY_ID (object, property_id, pspec);
+    }
+}
+
+static void
+gdn_thread_info_set_property (GObject *     object,
+                              guint         property_id,
+                              const GValue *value,
+                              GParamSpec *  pspec)
+{
+  GdnThreadInfo *self = GDN_THREAD_INFO (object);
+
+  switch (property_id)
+    {
+    case PROP_NAME:
+      self->name = g_value_dup_string (value);
+      break;
+    case PROP_PROCEDURE:
+      self->procedure = g_value_dup_string (value);
+      break;
+    case PROP_STATE:
+      self->state = g_value_dup_string (value);
+      break;
+    default:
+      G_OBJECT_WARN_INVALID_PROPERTY_ID (object, property_id, pspec);
+    }
+}
+
 static void
 gdn_thread_info_finalize (GObject *object)
 {
   GdnThreadInfo *self = GDN_THREAD_INFO (object);
-
   g_free (self->name);
   g_free (self->procedure);
   g_free (self->state);
@@ -45,7 +106,21 @@ gdn_thread_info_finalize (GObject *object)
 static void
 gdn_thread_info_class_init (GdnThreadInfoClass *klass)
 {
-  G_OBJECT_CLASS (klass)->finalize = gdn_thread_info_finalize;
+  GObjectClass *object_class = G_OBJECT_CLASS (klass);
+  GParamFlags   flags = G_PARAM_READWRITE | G_PARAM_CONSTRUCT_ONLY
+                      | G_PARAM_STATIC_STRINGS;
+
+  object_class->finalize = gdn_thread_info_finalize;
+  object_class->get_property = gdn_thread_info_get_property;
+  object_class->set_property = gdn_thread_info_set_property;
+
+  properties[PROP_NAME] =
+      g_param_spec_string ("name", NULL, NULL, NULL, flags);
+  properties[PROP_PROCEDURE] =
+      g_param_spec_string ("procedure", NULL, NULL, NULL, flags);
+  properties[PROP_STATE] =
+      g_param_spec_string ("state", NULL, NULL, NULL, flags);
+  g_object_class_install_properties (object_class, N_PROPS, properties);
 }
 
 static void
@@ -57,12 +132,8 @@ GdnThreadInfo *
 gdn_thread_info_new (const char *name, const char *procedure,
                      const char *state)
 {
-  GdnThreadInfo *self = g_object_new (GDN_THREAD_INFO_TYPE, NULL);
-
-  self->name = g_strdup (name);
-  self->procedure = g_strdup (procedure);
-  self->state = g_strdup (state);
-  return self;
+  return g_object_new (GDN_THREAD_INFO_TYPE, "name", name, "procedure",
+                       procedure, "state", state, NULL);
 }
 
 /* ROW is a vector #(NAME PROCEDURE STATE) of strings.  Returns NULL if
@@ -84,22 +155,4 @@ gdn_thread_info_new_from_scm (SCM row)
   free (procedure);
   free (state);
   return self;
-}
-
-const char *
-gdn_thread_info_get_name (GdnThreadInfo *info)
-{
-  return info->name;
-}
-
-const char *
-gdn_thread_info_get_procedure (GdnThreadInfo *info)
-{
-  return info->procedure;
-}
-
-const char *
-gdn_thread_info_get_state (GdnThreadInfo *info)
-{
-  return info->state;
 }

@@ -19,7 +19,9 @@
 #pragma once
 
 /*
- * One row of the Threads page: a thread of the program.
+ * One row of the Threads page: a thread of the program.  Its
+ * properties, all strings set when it is made, are "name",
+ * "procedure" and "state"; thread-view.ui binds its cells to them.
  */
 
 #include <gtk/gtk.h>
@@ -34,8 +36,5 @@ GdnThreadInfo *gdn_thread_info_new (const char *name,
                                     const char *procedure,
                                     const char *state);
 GdnThreadInfo *gdn_thread_info_new_from_scm (SCM row);
-const char *   gdn_thread_info_get_name (GdnThreadInfo *info);
-const char *   gdn_thread_info_get_procedure (GdnThreadInfo *info);
-const char *   gdn_thread_info_get_state (GdnThreadInfo *info);
 
 G_END_DECLS

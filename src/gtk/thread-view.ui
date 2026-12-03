@@ -1,32 +1,117 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The Threads page.
+
+  This file has all of the page: its list, its columns, and what each
+  cell shows.  A cell is a label whose text is bound to a property of
+  the row's GdnThreadInfo, so there is no C to fill it in.  The markup
+  of a cell is itself a small interface, given to a
+  GtkBuilderListItemFactory as text, which GTK builds once for each
+  row it shows.
+-->
 <interface>
-  <requires lib="gtk+" version="4.2.1"/>
+  <requires lib="gtk" version="4.10"/>
   <template class="GdnThreadView" parent="GtkBox">
     <child>
-      <object class="GtkScrolledWindow" id="scrolled_window">
+      <object class="GtkScrolledWindow">
         <property name="hexpand">True</property>
         <property name="vexpand">True</property>
         <child>
-          <object class="GtkColumnView" id="column_view">
+          <object class="GtkColumnView">
+            <property name="model">
+              <object class="GtkNoSelection">
+                <property name="model">
+                  <object class="GListStore" id="store">
+                    <property name="item-type">GdnThreadInfo</property>
+                  </object>
+                </property>
+              </object>
+            </property>
             <child>
-              <object class="GtkColumnViewColumn" id="name_col">
+              <object class="GtkColumnViewColumn">
                 <property name="title">Thread</property>
                 <property name="resizable">True</property>
                 <property name="fixed-width">160</property>
+                <property name="factory">
+                  <object class="GtkBuilderListItemFactory">
+                    <property name="bytes"><![CDATA[
+<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <template class="GtkListItem">
+    <property name="child">
+      <object class="GtkLabel">
+        <property name="xalign">0</property>
+        <property name="ellipsize">end</property>
+        <binding name="label">
+          <lookup name="name" type="GdnThreadInfo">
+            <lookup name="item">GtkListItem</lookup>
+          </lookup>
+        </binding>
+      </object>
+    </property>
+  </template>
+</interface>
+                    ]]></property>
+                  </object>
+                </property>
               </object>
             </child>
             <child>
-              <object class="GtkColumnViewColumn" id="procedure_col">
+              <object class="GtkColumnViewColumn">
                 <property name="title">Started with</property>
                 <property name="resizable">True</property>
                 <property name="expand">True</property>
+                <property name="factory">
+                  <object class="GtkBuilderListItemFactory">
+                    <property name="bytes"><![CDATA[
+<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <template class="GtkListItem">
+    <property name="child">
+      <object class="GtkLabel">
+        <property name="xalign">0</property>
+        <property name="ellipsize">end</property>
+        <binding name="label">
+          <lookup name="procedure" type="GdnThreadInfo">
+            <lookup name="item">GtkListItem</lookup>
+          </lookup>
+        </binding>
+      </object>
+    </property>
+  </template>
+</interface>
+                    ]]></property>
+                  </object>
+                </property>
               </object>
             </child>
             <child>
-              <object class="GtkColumnViewColumn" id="state_col">
+              <object class="GtkColumnViewColumn">
                 <property name="title">State</property>
                 <property name="resizable">True</property>
                 <property name="fixed-width">180</property>
+                <property name="factory">
+                  <object class="GtkBuilderListItemFactory">
+                    <property name="bytes"><![CDATA[
+<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <template class="GtkListItem">
+    <property name="child">
+      <object class="GtkLabel">
+        <property name="xalign">0</property>
+        <property name="ellipsize">end</property>
+        <binding name="label">
+          <lookup name="state" type="GdnThreadInfo">
+            <lookup name="item">GtkListItem</lookup>
+          </lookup>
+        </binding>
+      </object>
+    </property>
+  </template>
+</interface>
+                    ]]></property>
+                  </object>
+                </property>
               </object>
             </child>
           </object>
