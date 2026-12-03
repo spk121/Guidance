@@ -24,7 +24,9 @@ G_BEGIN_DECLS
 
 /* An entry on the Modules page: either a module, or a procedure in a
  * module.  It holds only plain data, copied from the REPL thread, so
- * the GTK thread never touches Guile objects. */
+ * the GTK thread never touches Guile objects.  Its properties, which
+ * module-view.ui binds the page's cells to, are listed in
+ * guidance-module-info.c. */
 
 #define GDN_MODULE_INFO_TYPE (gdn_module_info_get_type ())
 G_DECLARE_FINAL_TYPE (GdnModuleInfo, gdn_module_info, GDN, MODULE_INFO, GObject)
@@ -37,19 +39,13 @@ GdnModuleInfo *gdn_module_info_new_procedure (const char *module_name,
                                               gboolean    trappable);
 
 gboolean    gdn_module_info_is_module (GdnModuleInfo *info);
-gboolean    gdn_module_info_is_procedure (GdnModuleInfo *info);
-const char *gdn_module_info_get_name (GdnModuleInfo *info);
 /* For a procedure, the name of its module; for a module, its name. */
 const char *gdn_module_info_get_module_name (GdnModuleInfo *info);
 /* The absolute path of the source file, or NULL if unknown. */
 const char *gdn_module_info_get_file (GdnModuleInfo *info);
-/* The 1-based line of a procedure's source, or 0 if unknown. */
-int         gdn_module_info_get_line (GdnModuleInfo *info);
-gboolean    gdn_module_info_get_trappable (GdnModuleInfo *info);
 
 /* A module's procedures.  The store is created empty the first time
  * this is called, and filled when the REPL sends the procedures. */
 GListStore *gdn_module_info_get_children (GdnModuleInfo *info);
-gboolean    gdn_module_info_has_children (GdnModuleInfo *info);
 
 G_END_DECLS

@@ -1,6 +1,38 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The Source page: the name of a file, and its text.
+
+  The text's two tags mark the line the program is paused at and the
+  place in it.  The menu is added to the text's own, and names an action
+  of the page.  The strip at the left, with the line numbers and the
+  breakpoints, is drawn by guidance-source-view.c, which puts it there.
+-->
 <interface>
   <requires lib="gtk" version="4.22"/>
+  <menu id="source_menu">
+    <item>
+      <attribute name="label" translatable="yes">Toggle Breakpoint</attribute>
+      <attribute name="action">source.set-breakpoint</attribute>
+    </item>
+  </menu>
+  <object class="GtkTextBuffer" id="source_buffer">
+    <property name="tag-table">
+      <object class="GtkTextTagTable">
+        <child type="tag">
+          <object class="GtkTextTag">
+            <property name="name">line-tag</property>
+            <property name="background">yellow</property>
+          </object>
+        </child>
+        <child type="tag">
+          <object class="GtkTextTag">
+            <property name="name">pos-tag</property>
+            <property name="background">red</property>
+          </object>
+        </child>
+      </object>
+    </property>
+  </object>
   <template class="GdnSourceView" parent="GtkBox">
     <property name="orientation">vertical</property>
     <child>
@@ -20,6 +52,8 @@
           <object class="GtkTextView" id="source_view">
             <property name="editable">False</property>
             <property name="monospace">True</property>
+            <property name="buffer">source_buffer</property>
+            <property name="extra-menu">source_menu</property>
           </object>
         </child>
       </object>

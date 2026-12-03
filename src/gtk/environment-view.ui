@@ -1,20 +1,97 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The Environment page: categories, such as "memory", each of which
+  opens to show its entries.
+
+  The rows are those of a tree: guidance-environment-view.c makes the
+  tree's model, since what a row opens into is given by a procedure.
+  The columns and cells are here.  A row of a tree is a GtkTreeListRow,
+  which holds the GdnEnvironmentInfo; so a cell's text is the property
+  of the item of the row of the cell, and the first column's cell is a
+  GtkTreeExpander, which draws the arrow and the indent, bound to that
+  row.
+-->
 <interface>
   <requires lib="gtk" version="4.22"/>
   <template class="GdnEnvironmentView" parent="GtkBox">
     <child>
-      <object class="GtkColumnView" id="column_view">
-        <style>
-          <class name="data-table" />
-        </style>
+      <object class="GtkScrolledWindow">
+        <property name="hexpand">True</property>
+        <property name="vexpand">True</property>
         <child>
-          <object class="GtkColumnViewColumn" id="key_col">
-            <property name="title">Key</property>
+          <object class="GtkColumnView" id="column_view">
+            <style>
+              <class name="data-table"/>
+            </style>
+            <child>
+              <object class="GtkColumnViewColumn">
+                <property name="title">Key</property>
+                <property name="resizable">True</property>
+                <property name="factory">
+                  <object class="GtkBuilderListItemFactory">
+                    <property name="bytes"><![CDATA[
+<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <template class="GtkColumnViewCell">
+    <property name="child">
+      <object class="GtkTreeExpander">
+        <binding name="list-row">
+          <lookup name="item">GtkColumnViewCell</lookup>
+        </binding>
+        <property name="child">
+          <object class="GtkLabel">
+            <property name="xalign">0</property>
+            <property name="margin-start">5</property>
+            <property name="margin-end">5</property>
+            <binding name="label">
+              <lookup name="key" type="GdnEnvironmentInfo">
+                <lookup name="item" type="GtkTreeListRow">
+                  <lookup name="item">GtkColumnViewCell</lookup>
+                </lookup>
+              </lookup>
+            </binding>
           </object>
-        </child>
-        <child>
-          <object class="GtkColumnViewColumn" id="value_col">
-            <property name="title">Value</property>
+        </property>
+      </object>
+    </property>
+  </template>
+</interface>
+                    ]]></property>
+                  </object>
+                </property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkColumnViewColumn">
+                <property name="title">Value</property>
+                <property name="expand">True</property>
+                <property name="factory">
+                  <object class="GtkBuilderListItemFactory">
+                    <property name="bytes"><![CDATA[
+<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <template class="GtkColumnViewCell">
+    <property name="child">
+      <object class="GtkLabel">
+        <property name="xalign">0</property>
+        <property name="margin-start">5</property>
+        <property name="margin-end">5</property>
+        <binding name="label">
+          <lookup name="value" type="GdnEnvironmentInfo">
+            <lookup name="item" type="GtkTreeListRow">
+              <lookup name="item">GtkColumnViewCell</lookup>
+            </lookup>
+          </lookup>
+        </binding>
+      </object>
+    </property>
+  </template>
+</interface>
+                    ]]></property>
+                  </object>
+                </property>
+              </object>
+            </child>
           </object>
         </child>
       </object>

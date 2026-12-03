@@ -54,12 +54,81 @@ gdn_frame_info_finalize (GObject *object)
   G_OBJECT_CLASS (gdn_frame_info_parent_class)->finalize (object);
 }
 
+/* What the cells of the Backtrace page are bound to, in
+ * backtrace-view.ui.  All are read from what the frame was made with,
+ * which does not change:
+ *
+ *   "name"          the procedure's name                        string
+ *   "filename"      the source file, or NULL if it is unknown   string
+ *   "location"      the file's last part and the line, like     string
+ *                   "program.scm:120", or "N/A"
+ *   "has-location"  whether the source file is known            boolean
+ */
+enum
+{
+  PROP_0,
+  PROP_NAME,
+  PROP_FILENAME,
+  PROP_LOCATION,
+  PROP_HAS_LOCATION,
+  N_PROPS
+};
+
+static GParamSpec *properties[N_PROPS];
+
+static void
+gdn_frame_info_get_property (GObject *   object,
+                             guint       property_id,
+                             GValue *    value,
+                             GParamSpec *pspec)
+{
+  GdnFrameInfo *self = GDN_FRAME_INFO (object);
+  gboolean      known = gdn_frame_info_has_location (self);
+
+  switch (property_id)
+    {
+    case PROP_NAME:
+      g_value_set_string (value, self->name);
+      break;
+    case PROP_FILENAME:
+      g_value_set_string (value, known ? self->filename : NULL);
+      break;
+    case PROP_LOCATION:
+      if (known)
+        {
+          char *base = g_path_get_basename (self->filename);
+          g_value_take_string (value,
+                               g_strdup_printf ("%s:%d", base, self->line));
+          g_free (base);
+        }
+      else
+        g_value_set_static_string (value, "N/A");
+      break;
+    case PROP_HAS_LOCATION:
+      g_value_set_boolean (value, known);
+      break;
+    default:
+      G_OBJECT_WARN_INVALID_PROPERTY_ID (object, property_id, pspec);
+    }
+}
+
 static void
 gdn_frame_info_class_init (GdnFrameInfoClass *klass)
 {
   GObjectClass *gobj_class = G_OBJECT_CLASS (klass);
+  GParamFlags   flags = G_PARAM_READABLE | G_PARAM_STATIC_STRINGS;
 
   gobj_class->finalize = gdn_frame_info_finalize;
+  gobj_class->get_property = gdn_frame_info_get_property;
+
+  properties[PROP_NAME] = g_param_spec_string ("name", NULL, NULL, NULL, flags);
+  properties[PROP_FILENAME] =
+      g_param_spec_string ("filename", NULL, NULL, NULL, flags);
+  properties[PROP_LOCATION] =
+      g_param_spec_string ("location", NULL, NULL, NULL, flags);
+  properties[PROP_HAS_LOCATION] =
+      g_param_spec_boolean ("has-location", NULL, NULL, FALSE, flags);
+  g_object_class_install_properties (gobj_class, N_PROPS, properties);
 }
 
 static void
@@ -144,10 +213,10 @@ gdn_frame_info_array_new_from_scm (SCM frames)
   return array;
 }
 
-const char *
-gdn_frame_info_get_name (GdnFrameInfo *self)
+gboolean
+gdn_frame_info_has_location (GdnFrameInfo *self)
 {
-  return (const char *) self->name;
+  return self->filename != NULL && *self->filename != '\0';
 }
 
 const char *

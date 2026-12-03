@@ -73,9 +73,9 @@ G_DEFINE_TYPE (GdnTerminalView, gdn_terminal_view, GTK_TYPE_BOX)
 ////////////////////////////////////////////////////////////////
 static void activate_terminal_entry (GtkEntry *entry, gpointer user_data);
 static gboolean history_step (GdnTerminalView *self, gboolean older);
-static void     recall_activated (GSimpleAction *action,
-                                  GVariant *     parameter,
-                                  gpointer       user_data);
+static void     recall_action (GtkWidget * widget,
+                               const char *action_name,
+                               GVariant *  parameter);
 static void     add_to_history (GdnTerminalView *self, const char *text,
                                 gboolean continues);
 static void     write_to_program (GdnTerminalView *self,
@@ -133,7 +133,6 @@ gdn_terminal_view_finalize (GObject *object)
 
   g_list_free_full (self->history, g_free);
   g_free (self->history_draft);
-  g_clear_object (&self->history_menu);
   g_byte_array_unref (self->output_pending);
   g_byte_array_unref (self->input_pending);
   g_byte_array_unref (self->prompt_pending);
@@ -161,7 +160,16 @@ gdn_terminal_view_class_init (GdnTerminalViewClass *klass)
   BIND (prompt_label);
   BIND (input_entry);
   BIND (history_button);
+  BIND (history_menu);
 #undef BIND
+
+  /* Named in terminal-view.ui: the entry's handlers, and the action of
+   * the items of the menu of recent entries. */
+  gtk_widget_class_bind_template_callback (widget_class,
+                                           activate_terminal_entry);
+  gtk_widget_class_bind_template_callback (widget_class, entry_key_pressed);
+  gtk_widget_class_install_action (widget_class, "terminal.recall", "s",
+                                   recall_action);
 
   signals[ENTRY] =
       g_signal_new ("entry", G_TYPE_FROM_CLASS (klass),
@@ -200,29 +208,6 @@ gdn_terminal_view_init (GdnTerminalView *self)
   self->line_chars = 0;
   self->port_mode = TRUE;
   self->echo_mode = TRUE;
-
-  g_signal_connect (self->input_entry, "activate",
-                    G_CALLBACK (activate_terminal_entry), self);
-
-  /* Ctrl+D, for end-of-file.  The capture phase sees it before the
-   * entry's own key bindings. */
-  GtkEventController *keys = gtk_event_controller_key_new ();
-  gtk_event_controller_set_propagation_phase (keys, GTK_PHASE_CAPTURE);
-  g_signal_connect (keys, "key-pressed", G_CALLBACK (entry_key_pressed), self);
-  gtk_widget_add_controller (GTK_WIDGET (self->input_entry), keys);
-
-  /* The menu beside the entry offers the recent entries. */
-  self->history_menu = g_menu_new ();
-  gtk_menu_button_set_menu_model (self->history_button,
-                                  G_MENU_MODEL (self->history_menu));
-  GSimpleActionGroup *actions = g_simple_action_group_new ();
-  GSimpleAction *recall = g_simple_action_new ("recall", G_VARIANT_TYPE_STRING);
-  g_signal_connect (recall, "activate", G_CALLBACK (recall_activated), self);
-  g_action_map_add_action (G_ACTION_MAP (actions), G_ACTION (recall));
-  g_object_unref (recall);
-  gtk_widget_insert_action_group (GTK_WIDGET (self), "terminal",
-                                  G_ACTION_GROUP (actions));
-  g_object_unref (actions);
 }
 
 ////////////////////////////////////////////////////////////////
@@ -567,11 +552,11 @@ add_to_history (GdnTerminalView *self, const char *text, gboolean continues)
 
 /* The history menu's items put an entry back in the entry. */
 static void
-recall_activated (G_GNUC_UNUSED GSimpleAction *action,
-                  GVariant *                   parameter,
-                  gpointer                     user_data)
+recall_action (GtkWidget *                widget,
+               G_GNUC_UNUSED const char *action_name,
+               GVariant *                 parameter)
 {
-  GdnTerminalView *self = user_data;
+  GdnTerminalView *self = GDN_TERMINAL_VIEW (widget);
   set_entry_text (self, g_variant_get_string (parameter, NULL));
   gtk_widget_grab_focus (GTK_WIDGET (self->input_entry));
 }

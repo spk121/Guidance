@@ -83,6 +83,9 @@ static void     gutter_pressed (GtkGestureClick *gesture,
                                 gpointer         user_data);
 static void     gutter_update_width (GdnSourceView *self);
 static void     queue_gutter_draw (GdnSourceView *self);
+static void     set_breakpoint_action (GtkWidget * widget,
+                                       const char *action_name,
+                                       GVariant *  parameter);
 static void     toggle_breakpoint_at_line (GdnSourceView *self, int line);
 static void     gdn_source_view_dispose (GObject *object);
 static void     gdn_source_view_finalize (GObject *object);
@@ -107,6 +110,10 @@ gdn_source_view_class_init (GdnSourceViewClass *klass)
   BIND (source_label);
 #undef BIND
 
+  /* Named in the menu that source-view.ui adds to the text's. */
+  gtk_widget_class_install_action (widget_class, "source.set-breakpoint", NULL,
+                                   set_breakpoint_action);
+
   /* The operator asked for a breakpoint at (FILE, LINE). */
   signals[BREAKPOINT] = g_signal_new ("breakpoint", G_TYPE_FROM_CLASS (klass),
                                       G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
@@ -119,12 +126,14 @@ gdn_source_view_class_init (GdnSourceViewClass *klass)
       NULL, NULL, NULL, G_TYPE_NONE, 1, G_TYPE_INT);
 }
 
+/* The action "source.set-breakpoint": sets or deletes the breakpoint
+ * at the cursor's line. */
 static void
-set_breakpoint_activated (G_GNUC_UNUSED GSimpleAction *action,
-                          G_GNUC_UNUSED GVariant *     parameter,
-                          gpointer                     user_data)
+set_breakpoint_action (GtkWidget *                widget,
+                       G_GNUC_UNUSED const char *action_name,
+                       G_GNUC_UNUSED GVariant *  parameter)
 {
-  gdn_source_view_toggle_breakpoint (GDN_SOURCE_VIEW (user_data));
+  gdn_source_view_toggle_breakpoint (GDN_SOURCE_VIEW (widget));
 }
 
 static void
@@ -169,26 +178,8 @@ gdn_source_view_init (GdnSourceView *self)
   GtkTextBuffer *buf;
   GtkTextIter    start;
   buf = gtk_text_view_get_buffer (self->source_view);
-  gtk_text_buffer_create_tag (buf, "line-tag", "background", "yellow", NULL);
-  gtk_text_buffer_create_tag (buf, "pos-tag", "background", "red", NULL);
   gtk_text_buffer_get_start_iter (buf, &start);
   self->location_mark = gtk_text_buffer_create_mark (buf, NULL, &start, TRUE);
-
-  /* Add "Toggle Breakpoint" to the text view's context menu. */
-  GSimpleActionGroup *group = g_simple_action_group_new ();
-  GSimpleAction *     action = g_simple_action_new ("set-breakpoint", NULL);
-  g_signal_connect (action, "activate", G_CALLBACK (set_breakpoint_activated),
-                    self);
-  g_action_map_add_action (G_ACTION_MAP (group), G_ACTION (action));
-  g_object_unref (action);
-  gtk_widget_insert_action_group (GTK_WIDGET (self), "source",
-                                  G_ACTION_GROUP (group));
-  g_object_unref (group);
-
-  GMenu *menu = g_menu_new ();
-  g_menu_append (menu, "Toggle Breakpoint", "source.set-breakpoint");
-  gtk_text_view_set_extra_menu (self->source_view, G_MENU_MODEL (menu));
-  g_object_unref (menu);
 
   /* The gutter: line numbers, and a mark on lines with breakpoints.
    * Clicking a line there sets or deletes its breakpoint. */

@@ -24,8 +24,7 @@ struct _GdnModuleView
 {
   GtkBox parent_instance;
 
-  GtkScrolledWindow *scrolled_window;
-  GtkListView *      list_view;
+  GtkListView *list_view;
 
   GListStore *      store; /* of GdnModuleInfo for modules */
   GtkTreeListModel *model;
@@ -45,15 +44,15 @@ static unsigned signals[N_SIGNALS];
 static SCM      scm_module_view_type;
 
 static GListModel *create_child_model (gpointer item, gpointer user_data);
-static void        entry_setup (GtkSignalListItemFactory *factory,
-                                GtkListItem *             list_item,
-                                gpointer                  user_data);
-static void        entry_bind (GtkSignalListItemFactory *factory,
-                               GtkListItem *             list_item,
-                               gpointer                  user_data);
-static void        entry_unbind (GtkSignalListItemFactory *factory,
-                                 GtkListItem *             list_item,
-                                 gpointer                  user_data);
+static void        module_row_bound (GtkTreeExpander *expander,
+                                     GParamSpec *     pspec,
+                                     gpointer         user_data);
+static void        show_source_action (GtkWidget * widget,
+                                       const char *action_name,
+                                       GVariant *  parameter);
+static void        trap_action (GtkWidget * widget,
+                                const char *action_name,
+                                GVariant *  parameter);
 
 ////////////////////////////////////////////////////////////////
 // INITIALIZATION
@@ -86,12 +85,19 @@ gdn_module_view_class_init (GdnModuleViewClass *klass)
   G_OBJECT_CLASS (klass)->dispose = gdn_module_view_dispose;
   G_OBJECT_CLASS (klass)->finalize = gdn_module_view_finalize;
 
+  /* The markup names this type, which must be known before it is
+   * read. */
+  g_type_ensure (GDN_MODULE_INFO_TYPE);
   gtk_widget_class_set_template_from_resource (
       widget_class, "/com/lonelycactus/Guidance/gtk/module-view.ui");
   gtk_widget_class_bind_template_child (widget_class, GdnModuleView,
-                                        scrolled_window);
-  gtk_widget_class_bind_template_child (widget_class, GdnModuleView,
                                         list_view);
+  /* Named in the markup of a row. */
+  gtk_widget_class_bind_template_callback (widget_class, module_row_bound);
+  gtk_widget_class_install_action (widget_class, "module.show-source", "(si)",
+                                   show_source_action);
+  gtk_widget_class_install_action (widget_class, "module.trap", "(ss)",
+                                   trap_action);
 
   signals[TRAP] = g_signal_new ("trap", G_TYPE_FROM_CLASS (klass),
                                 G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
@@ -108,8 +114,6 @@ gdn_module_view_class_init (GdnModuleViewClass *klass)
 static void
 gdn_module_view_init (GdnModuleView *self)
 {
-  GtkListItemFactory *factory;
-
   gtk_widget_init_template (GTK_WIDGET (self));
 
   self->store = g_list_store_new (GDN_MODULE_INFO_TYPE);
@@ -121,13 +125,6 @@ gdn_module_view_init (GdnModuleView *self)
       gtk_no_selection_new (G_LIST_MODEL (g_object_ref (self->model)));
   gtk_list_view_set_model (self->list_view, GTK_SELECTION_MODEL (selection));
   g_object_unref (selection);
-
-  factory = gtk_signal_list_item_factory_new ();
-  g_signal_connect (factory, "setup", G_CALLBACK (entry_setup), self);
-  g_signal_connect (factory, "bind", G_CALLBACK (entry_bind), self);
-  g_signal_connect (factory, "unbind", G_CALLBACK (entry_unbind), self);
-  gtk_list_view_set_factory (self->list_view, factory);
-  g_object_unref (factory);
 }
 
 ////////////////////////////////////////////////////////////////
@@ -148,137 +145,76 @@ create_child_model (gpointer item, G_GNUC_UNUSED gpointer user_data)
   return G_LIST_MODEL (g_object_ref (gdn_module_info_get_children (info)));
 }
 
-/* Requests a module's procedures each time its row is expanded, so
- * that new definitions appear. */
+/* A module's row has been opened or closed.  Its procedures are asked
+ * for each time it is opened, so that new definitions appear.
+ *
+ * EXPANDER is the widget that was showing the row when this was
+ * connected.  GTK uses a widget again for another row, and the row it
+ * showed before may live on; so this is the row's business only while
+ * the expander still shows it. */
 static void
-row_expanded (GtkTreeListRow *row, G_GNUC_UNUSED GParamSpec *pspec,
-              gpointer user_data)
+row_expanded (GtkTreeListRow *          row,
+              G_GNUC_UNUSED GParamSpec *pspec,
+              gpointer                  user_data)
 {
-  GdnModuleInfo *info;
+  GtkTreeExpander *expander = user_data;
+  GtkWidget *      view;
+  GdnModuleInfo *  info;
 
-  if (!gtk_tree_list_row_get_expanded (row))
+  if (gtk_tree_expander_get_list_row (expander) != row
+      || !gtk_tree_list_row_get_expanded (row))
     return;
+  view = gtk_widget_get_ancestor (GTK_WIDGET (expander), GDN_TYPE_MODULE_VIEW);
   info = GDN_MODULE_INFO (gtk_tree_list_row_get_item (row));
-  if (gdn_module_info_is_module (info))
-    g_signal_emit (user_data, signals[EXPAND], 0,
+  if (view != NULL && info != NULL && gdn_module_info_is_module (info))
+    g_signal_emit (view, signals[EXPAND], 0,
                    gdn_module_info_get_module_name (info));
-  g_object_unref (info);
+  g_clear_object (&info);
 }
 
-static GdnModuleInfo *
-list_item_get_info (GtkListItem *list_item)
+/* An expander has been given a row to show: named as the handler of
+ * its "notify::list-row" in module-view.ui.  The page listens to the
+ * row from here on, for as long as the expander lives. */
+static void
+module_row_bound (GtkTreeExpander *         expander,
+                  G_GNUC_UNUSED GParamSpec *pspec,
+                  G_GNUC_UNUSED gpointer    user_data)
 {
-  GtkTreeListRow *row = gtk_list_item_get_item (list_item);
+  GtkTreeListRow *row = gtk_tree_expander_get_list_row (expander);
+
   if (row == NULL)
-    return NULL;
-  return GDN_MODULE_INFO (gtk_tree_list_row_get_item (row));
+    return;
+  /* Once only, if the expander is given the same row again. */
+  g_signal_handlers_disconnect_by_func (row, row_expanded, expander);
+  g_signal_connect_object (row, "notify::expanded", G_CALLBACK (row_expanded),
+                           expander, 0);
 }
 
+/* The action "module.show-source", which a row's first button
+ * activates with the row's file and line. */
 static void
-open_clicked (GtkButton *button, gpointer user_data)
+show_source_action (GtkWidget *                widget,
+                    G_GNUC_UNUSED const char *action_name,
+                    GVariant *                 parameter)
 {
-  GtkListItem *  list_item = user_data;
-  GdnModuleView *self =
-      GDN_MODULE_VIEW (g_object_get_data (G_OBJECT (button), "view"));
-  GdnModuleInfo *info = list_item_get_info (list_item);
+  const char *file;
+  int         line;
 
-  if (info != NULL && gdn_module_info_get_file (info) != NULL)
-    g_signal_emit (self, signals[LOCATION], 0, gdn_module_info_get_file (info),
-                   MAX (gdn_module_info_get_line (info), 1), 0);
-  g_clear_object (&info);
+  g_variant_get (parameter, "(&si)", &file, &line);
+  g_signal_emit (widget, signals[LOCATION], 0, file, line, 0);
 }
 
+/* The action "module.trap", which a procedure's second button
+ * activates with its module's name and its own. */
 static void
-trap_clicked (GtkButton *button, gpointer user_data)
+trap_action (GtkWidget *                widget,
+             G_GNUC_UNUSED const char *action_name,
+             GVariant *                 parameter)
 {
-  GtkListItem *  list_item = user_data;
-  GdnModuleView *self =
-      GDN_MODULE_VIEW (g_object_get_data (G_OBJECT (button), "view"));
-  GdnModuleInfo *info = list_item_get_info (list_item);
+  const char *module_name, *name;
 
-  if (info != NULL && gdn_module_info_get_trappable (info))
-    g_signal_emit (self, signals[TRAP], 0,
-                   gdn_module_info_get_module_name (info),
-                   gdn_module_info_get_name (info));
-  g_clear_object (&info);
-}
-
-static void
-entry_setup (G_GNUC_UNUSED GtkSignalListItemFactory *factory,
-             GtkListItem *                           list_item,
-             gpointer                                user_data)
-{
-  GtkWidget *expander = gtk_tree_expander_new ();
-  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 6);
-  GtkWidget *label = gtk_label_new (NULL);
-  GtkWidget *open_button = gtk_button_new_from_icon_name ("document-open");
-  GtkWidget *trap_button = gtk_button_new_from_icon_name ("media-record");
-
-  gtk_label_set_xalign (GTK_LABEL (label), 0.0);
-  gtk_label_set_ellipsize (GTK_LABEL (label), PANGO_ELLIPSIZE_END);
-  gtk_widget_set_hexpand (label, TRUE);
-  gtk_widget_set_size_request (label, 200, -1);
-  gtk_box_append (GTK_BOX (box), label);
-
-  gtk_button_set_has_frame (GTK_BUTTON (open_button), FALSE);
-  gtk_widget_set_tooltip_text (open_button, "Show the source");
-  g_object_set_data (G_OBJECT (open_button), "view", user_data);
-  g_signal_connect (open_button, "clicked", G_CALLBACK (open_clicked),
-                    list_item);
-  gtk_box_append (GTK_BOX (box), open_button);
-
-  gtk_button_set_has_frame (GTK_BUTTON (trap_button), FALSE);
-  gtk_widget_set_tooltip_text (trap_button, "Pause when this is called");
-  g_object_set_data (G_OBJECT (trap_button), "view", user_data);
-  g_signal_connect (trap_button, "clicked", G_CALLBACK (trap_clicked),
-                    list_item);
-  gtk_box_append (GTK_BOX (box), trap_button);
-
-  gtk_tree_expander_set_child (GTK_TREE_EXPANDER (expander), box);
-  gtk_list_item_set_child (list_item, expander);
-}
-
-static void
-entry_unbind (G_GNUC_UNUSED GtkSignalListItemFactory *factory,
-              GtkListItem *                           list_item,
-              G_GNUC_UNUSED gpointer                  user_data)
-{
-  GtkTreeListRow *row = gtk_list_item_get_item (list_item);
-  gulong          id = GPOINTER_TO_SIZE (
-      g_object_get_data (G_OBJECT (list_item), "expanded-handler"));
-
-  if (id != 0 && row != NULL)
-    g_signal_handler_disconnect (row, id);
-  g_object_set_data (G_OBJECT (list_item), "expanded-handler", NULL);
-}
-
-static void
-entry_bind (G_GNUC_UNUSED GtkSignalListItemFactory *factory,
-            GtkListItem *                           list_item,
-            gpointer                                user_data)
-{
-  GtkTreeListRow * row = gtk_list_item_get_item (list_item);
-  GtkTreeExpander *expander =
-      GTK_TREE_EXPANDER (gtk_list_item_get_child (list_item));
-  GtkWidget *    box = gtk_tree_expander_get_child (expander);
-  GtkWidget *    label = gtk_widget_get_first_child (box);
-  GtkWidget *    open_button = gtk_widget_get_next_sibling (label);
-  GtkWidget *    trap_button = gtk_widget_get_next_sibling (open_button);
-  GdnModuleInfo *info = list_item_get_info (list_item);
-
-  gtk_tree_expander_set_list_row (expander, row);
-  if (gdn_module_info_is_module (info))
-    {
-      gulong id = g_signal_connect (row, "notify::expanded",
-                                    G_CALLBACK (row_expanded), user_data);
-      g_object_set_data (G_OBJECT (list_item), "expanded-handler",
-                         GSIZE_TO_POINTER (id));
-    }
-  gtk_label_set_text (GTK_LABEL (label), gdn_module_info_get_name (info));
-  gtk_widget_set_visible (open_button,
-                          gdn_module_info_get_file (info) != NULL);
-  gtk_widget_set_visible (trap_button, gdn_module_info_get_trappable (info));
-  g_object_unref (info);
+  g_variant_get (parameter, "(&s&s)", &module_name, &name);
+  g_signal_emit (widget, signals[TRAP], 0, module_name, name);
 }
 
 ////////////////////////////////////////////////////////////////

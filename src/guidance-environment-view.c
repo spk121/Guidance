@@ -25,12 +25,9 @@ struct _GdnEnvironmentView
 {
   GtkBox parent_instance;
 
-  GtkColumnView *      column_view;
-  GtkColumnViewColumn *key_col;
-  GtkColumnViewColumn *value_col;
-  GtkTreeListModel *   model;
-
-  GListStore *         store;
+  GtkColumnView *   column_view;
+  GtkTreeListModel *model; /* The tree: categories, and their entries */
+  GListStore *      store; /* of GdnEnvironmentInfo: the categories */
 };
 
 G_DEFINE_TYPE (GdnEnvironmentView, gdn_environment_view, GTK_TYPE_BOX)
@@ -41,27 +38,6 @@ G_DEFINE_TYPE (GdnEnvironmentView, gdn_environment_view, GTK_TYPE_BOX)
 
 static SCM scm_environment_view_type = SCM_BOOL_F;
 
-typedef void (*factory_func_t) (GtkSignalListItemFactory *self,
-                                GtkListItem *             listitem,
-                                gpointer                  user_data);
-
-static void key_setup (GtkListItemFactory *factory,
-                       GtkListItem *       list_item,
-                       void *              user_data);
-static void
-key_bind (GtkListItemFactory *factory, GtkListItem *list_item, void *user_data);
-static void        key_unbind (GtkListItemFactory *factory,
-                               GtkListItem *       list_item,
-                               void *              user_data);
-static void        value_setup (GtkListItemFactory *factory,
-                                GtkListItem *       list_item,
-                                void *              user_data);
-static void        value_bind (GtkListItemFactory *factory,
-                               GtkListItem *       list_item,
-                               void *              user_data);
-static void        value_unbind (GtkListItemFactory *factory,
-                                 GtkListItem *       list_item,
-                                 void *              user_data);
 static GListModel *get_child_model (GObject *item, gpointer user_data);
 ////////////////////////////////////////////////////////////////
 // INITIALIZATION
@@ -95,6 +71,9 @@ gdn_environment_view_class_init (GdnEnvironmentViewClass *klass)
   G_OBJECT_CLASS (klass)->dispose = gdn_environment_view_dispose;
   G_OBJECT_CLASS (klass)->finalize = gdn_environment_view_finalize;
 
+  /* The markup names this type, which must be known before it is
+   * read. */
+  g_type_ensure (GDN_ENVIRONMENT_INFO_TYPE);
   gtk_widget_class_set_template_from_resource (
       widget_class, "/com/lonelycactus/Guidance/gtk/environment-view.ui");
 
@@ -102,8 +81,6 @@ gdn_environment_view_class_init (GdnEnvironmentViewClass *klass)
   gtk_widget_class_bind_template_child (widget_class, GdnEnvironmentView, x)
 
   BIND (column_view);
-  BIND (key_col);
-  BIND (value_col);
 #undef BIND
 }
 
@@ -125,131 +102,6 @@ gdn_environment_view_init (GdnEnvironmentView *self)
   gtk_column_view_set_model (self->column_view,
                              GTK_SELECTION_MODEL (selection_model));
   g_object_unref (selection_model);
-
-  GtkListItemFactory *key_column_factory;
-  key_column_factory = gtk_signal_list_item_factory_new ();
-  g_signal_connect (key_column_factory, "setup", G_CALLBACK (key_setup), self);
-  g_signal_connect (key_column_factory, "bind", G_CALLBACK (key_bind), self);
-  g_signal_connect (key_column_factory, "unbind", G_CALLBACK (key_unbind),
-                    self);
-  gtk_column_view_column_set_factory (self->key_col, key_column_factory);
-  g_object_unref (key_column_factory);
-
-  GtkSignalListItemFactory *value_column_factory;
-  value_column_factory =
-      GTK_SIGNAL_LIST_ITEM_FACTORY (gtk_signal_list_item_factory_new ());
-  g_signal_connect (value_column_factory, "setup", G_CALLBACK (value_setup),
-                    self);
-  g_signal_connect (value_column_factory, "bind", G_CALLBACK (value_bind),
-                    self);
-  g_signal_connect (value_column_factory, "unbind", G_CALLBACK (value_unbind),
-                    self);
-  gtk_column_view_column_set_factory (
-      self->value_col, GTK_LIST_ITEM_FACTORY (value_column_factory));
-  g_object_unref (value_column_factory);
-}
-
-////////////////////////////////////////////////////////////////
-// SIGNAL HANDLERS
-////////////////////////////////////////////////////////////////
-
-static void
-key_setup (G_GNUC_UNUSED GtkListItemFactory *factory,
-           GtkListItem *                     list_item,
-           G_GNUC_UNUSED gpointer            user_data)
-{
-  GtkTreeExpander *expander;
-  GtkLabel *   label;
-
-  expander = GTK_TREE_EXPANDER (gtk_tree_expander_new ());
-  label = GTK_LABEL (gtk_label_new (""));
-  gtk_widget_set_margin_start (GTK_WIDGET (label), 5);
-  gtk_widget_set_margin_end (GTK_WIDGET (label), 5);
-  gtk_label_set_xalign (label, 0);
-  gtk_list_item_set_child (list_item, GTK_WIDGET (expander));
-  gtk_tree_expander_set_child (expander, GTK_WIDGET (label));
-}
-
-static void
-key_bind (G_GNUC_UNUSED GtkListItemFactory *factory,
-          GtkListItem *                     list_item,
-          G_GNUC_UNUSED gpointer            user_data)
-{
-  GtkTreeListRow *list_row;
-  GtkWidget *     expander;
-  GtkWidget *     label;
-  gpointer        item;
-
-  list_row = gtk_list_item_get_item (list_item);
-  item = gtk_tree_list_row_get_item (list_row);
-
-  expander = gtk_list_item_get_child (list_item);
-  gtk_tree_expander_set_list_row (GTK_TREE_EXPANDER (expander), list_row);
-  label = gtk_tree_expander_get_child (GTK_TREE_EXPANDER (expander));
-
-  gtk_label_set_label (GTK_LABEL (label), gdn_environment_info_get_key (item));
-}
-
-static void
-key_unbind (G_GNUC_UNUSED GtkListItemFactory *factory,
-            GtkListItem *                     list_item,
-            G_GNUC_UNUSED gpointer            user_data)
-{
-  g_assert (factory != NULL);
-
-  GtkWidget *expander;
-  GtkWidget *label;
-
-  expander = gtk_list_item_get_child (list_item);
-  label = gtk_tree_expander_get_child (GTK_TREE_EXPANDER (expander));
-  gtk_label_set_label (GTK_LABEL (label), "");
-}
-
-static void
-value_setup (G_GNUC_UNUSED GtkListItemFactory *factory,
-             GtkListItem *                     list_item,
-             G_GNUC_UNUSED gpointer            user_data)
-{
-  g_assert (factory != NULL);
-
-  GtkLabel *label;
-
-  label = GTK_LABEL (gtk_label_new (NULL));
-  gtk_widget_set_margin_start (GTK_WIDGET (label), 5);
-  gtk_widget_set_margin_end (GTK_WIDGET (label), 5);
-  gtk_label_set_xalign (GTK_LABEL (label), 0.0);
-  gtk_list_item_set_child (list_item, GTK_WIDGET (label));
-}
-
-static void
-value_bind (G_GNUC_UNUSED GtkListItemFactory *factory,
-            GtkListItem *                     list_item,
-            G_GNUC_UNUSED gpointer            user_data)
-{
-  g_assert (factory != NULL);
-
-  GtkTreeListRow *list_row;
-  GtkLabel *      label;
-  gpointer        item;
-
-  list_row = gtk_list_item_get_item (list_item);
-  item = gtk_tree_list_row_get_item (list_row);
-
-  label = GTK_LABEL (gtk_list_item_get_child (list_item));
-  gtk_label_set_label (label, gdn_environment_info_get_value (item));
-}
-
-static void
-value_unbind (G_GNUC_UNUSED GtkListItemFactory *factory,
-              GtkListItem *                     list_item,
-              G_GNUC_UNUSED gpointer            user_data)
-{
-  g_assert (factory != NULL);
-
-  GtkWidget *label;
-
-  label = gtk_list_item_get_child (list_item);
-  gtk_label_set_label (GTK_LABEL (label), "");
 }
 
 ////////////////////////////////////////////////////////////////

@@ -23,6 +23,9 @@
 
 G_BEGIN_DECLS
 
+/* A frame of the paused program's stack.  It holds only plain data,
+ * copied on the REPL thread.  Its properties, which backtrace-view.ui
+ * binds the page's cells to, are listed in guidance-frame-info.c. */
 #define GDN_FRAME_INFO_TYPE (gdn_frame_info_get_type ())
 G_DECLARE_FINAL_TYPE (GdnFrameInfo, gdn_frame_info, GDN, FRAME_INFO, GObject)
 
@@ -30,7 +33,9 @@ G_DECLARE_FINAL_TYPE (GdnFrameInfo, gdn_frame_info, GDN, FRAME_INFO, GObject)
  * by gdn-get-backtrace.  Safe to call from any Guile thread. */
 gboolean   gdn_frame_info_array_scm_p (SCM frames);
 GPtrArray *gdn_frame_info_array_new_from_scm (SCM frames);
-const char *gdn_frame_info_get_name (GdnFrameInfo *self);
+/* Whether the frame's source file is known.  If it is not, the file
+ * name is "". */
+gboolean    gdn_frame_info_has_location (GdnFrameInfo *self);
 const char *gdn_frame_info_get_filename (GdnFrameInfo *self);
 int         gdn_frame_info_get_line (GdnFrameInfo *self);
 int         gdn_frame_info_get_column (GdnFrameInfo *self);

@@ -60,12 +60,76 @@ gdn_binding_info_finalize (GObject *object)
   G_OBJECT_CLASS (gdn_binding_info_parent_class)->finalize (object);
 }
 
+/* What the cells of the Backtrace page's list of variables are bound
+ * to, in backtrace-view.ui.  All are read from what the binding was
+ * made with, which does not change:
+ *
+ *   "name"           the variable's name                        string
+ *   "display-value"  its value as text; for a fluid, that and   string
+ *                    its current value, as "VALUE ⇒ CURRENT"
+ *   "kind"           "argument" or "local", and how the value   string
+ *                    is stored when that is not as an ordinary
+ *                    Scheme object, as "local, f64"
+ */
+enum
+{
+  PROP_0,
+  PROP_NAME,
+  PROP_DISPLAY_VALUE,
+  PROP_KIND,
+  N_PROPS
+};
+
+static GParamSpec *properties[N_PROPS];
+
+static void
+gdn_binding_info_get_property (GObject *   object,
+                               guint       property_id,
+                               GValue *    value,
+                               GParamSpec *pspec)
+{
+  GdnBindingInfo *self = GDN_BINDING_INFO (object);
+  const char *    kind = self->argument ? "argument" : "local";
+
+  switch (property_id)
+    {
+    case PROP_NAME:
+      g_value_set_string (value, self->name);
+      break;
+    case PROP_DISPLAY_VALUE:
+      if (*self->extra != '\0')
+        g_value_take_string (value, g_strdup_printf ("%s ⇒ %s", self->value,
+                                                     self->extra));
+      else
+        g_value_set_string (value, self->value);
+      break;
+    case PROP_KIND:
+      if (*self->representation != '\0'
+          && strcmp (self->representation, "scm") != 0)
+        g_value_take_string (value, g_strdup_printf ("%s, %s", kind,
+                                                     self->representation));
+      else
+        g_value_set_static_string (value, kind);
+      break;
+    default:
+      G_OBJECT_WARN_INVALID_PROPERTY_ID (object, property_id, pspec);
+    }
+}
+
 static void
 gdn_binding_info_class_init (GdnBindingInfoClass *klass)
 {
   GObjectClass *gobj_class = G_OBJECT_CLASS (klass);
+  GParamFlags   flags = G_PARAM_READABLE | G_PARAM_STATIC_STRINGS;
 
   gobj_class->finalize = gdn_binding_info_finalize;
+  gobj_class->get_property = gdn_binding_info_get_property;
+
+  properties[PROP_NAME] = g_param_spec_string ("name", NULL, NULL, NULL, flags);
+  properties[PROP_DISPLAY_VALUE] =
+      g_param_spec_string ("display-value", NULL, NULL, NULL, flags);
+  properties[PROP_KIND] = g_param_spec_string ("kind", NULL, NULL, NULL, flags);
+  g_object_class_install_properties (gobj_class, N_PROPS, properties);
 }
 
 static void
@@ -76,36 +140,6 @@ gdn_binding_info_init (G_GNUC_UNUSED GdnBindingInfo *self)
 ////////////////////////////////////////////////////////////////
 // METHODS
 ////////////////////////////////////////////////////////////////
-
-gboolean
-gdn_binding_info_get_argument (GdnBindingInfo *self)
-{
-  return self->argument;
-}
-
-const char *
-gdn_binding_info_get_name (GdnBindingInfo *self)
-{
-  return self->name;
-}
-
-const char *
-gdn_binding_info_get_representation (GdnBindingInfo *self)
-{
-  return self->representation;
-}
-
-const char *
-gdn_binding_info_get_value (GdnBindingInfo *self)
-{
-  return self->value;
-}
-
-const char *
-gdn_binding_info_get_extra (GdnBindingInfo *self)
-{
-  return self->extra;
-}
 
 /* True if ALL_BINDINGS is a vector of #(NAME ARGUMENT? REPRESENTATION
  * VALUE EXTRA), where all but ARGUMENT? are strings.  If it is,
@@ -142,10 +176,6 @@ gdn_binding_info_array_new_from_scm (SCM all_bindings)
                      info_new_from_scm (scm_c_vector_ref (all_bindings, i)));
   return array;
 }
-
-////////////////////////////////////////////////////////////////
-// SIGNAL HANDLERS
-////////////////////////////////////////////////////////////////
 
 ////////////////////////////////////////////////////////////////
 // HELPER FUNCTIONS
