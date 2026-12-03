@@ -38,6 +38,11 @@ struct _GdnTerminalView
   guint          input_source;
   guint          prompt_source;
   int            output_fd;
+  /* Input for the program that it has not yet taken, and the source
+   * that sends it when it can be; see write_to_program. */
+  GByteArray *   output_pending;
+  guint          output_source;
+  gboolean       output_dropped;
   int            input_fd; /* The program's output and error output */
   /* Bytes read from each stream that end part-way through a UTF-8
    * character, kept until the rest arrives. */
@@ -140,6 +145,9 @@ gdn_terminal_view_init (GdnTerminalView *self)
   self->history_draft = NULL;
   self->history_length = 0;
   self->output_fd = STDOUT_FILENO;
+  self->output_pending = g_byte_array_new ();
+  self->output_source = 0;
+  self->output_dropped = FALSE;
   self->input_pending = g_byte_array_new ();
   self->prompt_pending = g_byte_array_new ();
   self->prompt_partial = g_string_new (NULL);
@@ -212,6 +220,11 @@ gdn_terminal_view_connect_ports (GdnTerminalView *self,
    * GTK thread. */
   g_unix_set_fd_nonblocking (input_fd, TRUE, NULL);
   g_unix_set_fd_nonblocking (prompt_fd, TRUE, NULL);
+
+  /* Nor may a write wait: a program that is not reading its input
+   * would stop the GTK thread once its terminal was full.  See
+   * write_to_program. */
+  g_unix_set_fd_nonblocking (output_fd, TRUE, NULL);
 }
 
 void
@@ -287,24 +300,80 @@ activate_terminal_entry (GtkEntry *entry, gpointer user_data)
   gtk_entry_buffer_set_text (gtk_entry_get_buffer (self->input_entry), "", 0);
 }
 
-/* Writes all of TEXT to the program's standard input. */
-static void
-write_to_program (GdnTerminalView *self, const char *text, size_t len)
+/* The most input kept for a program that is not reading. */
+#define MAX_PENDING_INPUT (1024 * 1024)
+
+/* Writes as much of the pending input as the program's terminal will
+ * take now.  Returns FALSE if the terminal cannot be written to at
+ * all, in which case the pending input is dropped. */
+static gboolean
+send_pending_input (GdnTerminalView *self)
 {
-  while (len > 0)
+  while (self->output_pending->len > 0)
     {
-      ssize_t n = write (self->output_fd, text, len);
+      ssize_t n = write (self->output_fd, self->output_pending->data,
+                         self->output_pending->len);
       if (n < 0)
         {
           if (errno == EINTR)
             continue;
+          if (errno == EAGAIN || errno == EWOULDBLOCK)
+            return TRUE;
           g_critical ("Could not send input to the program: %s",
                       g_strerror (errno));
-          return;
+          g_byte_array_set_size (self->output_pending, 0);
+          return FALSE;
         }
-      text += n;
-      len -= n;
+      g_byte_array_remove_range (self->output_pending, 0, n);
     }
+  return TRUE;
+}
+
+/* The program's terminal can take input again. */
+static gboolean
+output_ready (G_GNUC_UNUSED gint         fd,
+              G_GNUC_UNUSED GIOCondition condition,
+              gpointer                   user_data)
+{
+  GdnTerminalView *self = user_data;
+
+  if (send_pending_input (self) && self->output_pending->len > 0)
+    return G_SOURCE_CONTINUE;
+  self->output_source = 0;
+  return G_SOURCE_REMOVE;
+}
+
+/* Sends TEXT to the program's standard input.
+ *
+ * It never waits.  A terminal holds only so much input that has not
+ * been read, about twenty thousand bytes on Linux; a program that is
+ * busy, or that never reads, leaves it full, and a write that waited
+ * for room would stop the GTK thread, and the window with it.  What the
+ * terminal will not take is kept, in order, and sent when it will.
+ * If even that grows past MAX_PENDING_INPUT, further input is dropped,
+ * and the operator is told, once, until some has been taken. */
+static void
+write_to_program (GdnTerminalView *self, const char *text, size_t len)
+{
+  if (self->output_pending->len + len > MAX_PENDING_INPUT)
+    {
+      if (!self->output_dropped)
+        {
+          self->output_dropped = TRUE;
+          append_text (self,
+                       "[Input was dropped: the program is not reading "
+                       "its input.]\n",
+                       "error");
+        }
+      return;
+    }
+  self->output_dropped = FALSE;
+
+  g_byte_array_append (self->output_pending, (const guint8 *) text, len);
+  if (send_pending_input (self) && self->output_pending->len > 0
+      && self->output_source == 0)
+    self->output_source = g_unix_fd_add (self->output_fd, G_IO_OUT,
+                                         output_ready, self);
 }
 
 /* Ctrl+D, while a program runs: the text in the entry, if any, as a

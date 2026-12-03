@@ -1806,13 +1806,25 @@ the older ones.
       with `g_assert`, and `gdn_environment_info_new_from_scm`
       asserts that a category is not empty.  A report in the
       Terminal would do.
-- [ ] **Entering text can hang the window.**  `write_to_program`
+- [x] **Entering text can hang the window.**  `write_to_program`
       (`guidance-terminal-view.c`) writes to the program's standard
       input with a blocking `write` on the GTK thread.  If the
       program is not reading and some four thousand bytes are
       already waiting, the write does not return and the window
       stops.  A line longer than a terminal line, 4095 bytes, cannot
       be delivered whole in any case.
+
+      Fixed, and the figure corrected: the terminal takes about
+      twenty-one thousand bytes of unread input before a write
+      waits, not four thousand.  Seen then: sixty lines of five
+      hundred characters, entered while a program slept, stopped the
+      window, and the program never got its line.  The write no
+      longer waits.  What the terminal will not take is kept, up to
+      a megabyte, and sent when it will; past that, input is dropped
+      and the Terminal says so.  With the fix the same sixty lines
+      leave the window answering, and the program reads them when
+      it wakes.  The limit on one line's length is the terminal's,
+      and stays.
 - [ ] **A source file that is not UTF-8 is not shown.**  The Source
       page gives the file's bytes to the text buffer as they are.
       GTK refuses text that is not UTF-8 with a critical warning,
