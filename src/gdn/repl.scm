@@ -1924,25 +1924,32 @@ out to be a note: until its newline, if it begins with \";;; \"."
   (define (emit! text)
     (unless (string-null? text)
       (display text port)))
-  (make-custom-textual-output-port
-   "warnings"
-   (lambda (str start count)
-     (let loop ((text (string-append pending
-                                     (substring str start (+ start count)))))
-       (set! pending "")
-       (let ((newline (string-index text #\newline)))
-         (cond
-          (newline
-           (let ((line (substring text 0 (1+ newline))))
-             (unless (compiler-note? line)
-               (emit! line))
-             (loop (substring text (1+ newline)))))
-          ((maybe-note? text)
-           (set! pending text))
-          (else
-           (emit! text)))))
-     count)
-   #f #f #f))
+  (define filter
+    (make-custom-textual-output-port
+     "warnings"
+     (lambda (str start count)
+       (let loop ((text (string-append pending
+                                       (substring str start (+ start count)))))
+         (set! pending "")
+         (let ((newline (string-index text #\newline)))
+           (cond
+            (newline
+             (let ((line (substring text 0 (1+ newline))))
+               (unless (compiler-note? line)
+                 (emit! line))
+               (loop (substring text (1+ newline)))))
+            ((maybe-note? text)
+             (set! pending text))
+            (else
+             (emit! text)))))
+       count)
+     #f #f #f))
+  ;; What is written to it is passed on at once.  Guile 3.0.9 made such
+  ;; a port without a buffer; from 3.0.10 it has one, and the compiler's
+  ;; warnings stayed in it, never to be seen: nothing closes this port
+  ;; or fills it.
+  (setvbuf filter 'none)
+  filter)
 
 (define (gdn-top-repl)
   "Kick off the REPL for Guidance."
