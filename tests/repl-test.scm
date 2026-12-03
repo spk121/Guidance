@@ -2044,10 +2044,11 @@ sends INPUT."
 
 (define-test "misuse: gdn-top-repl called while it is running"
   (run-repl (list '(eval "(gdn-top-repl)")
-                  '(eval "(call-with-new-thread gdn-top-repl)")
+                  '(eval "(join-thread (call-with-new-thread gdn-top-repl))")
                   '(eval "'alive")
                   '(quit 0)))
-  (check "is an error" (output-contains? "REPL is already running"))
+  (check "is an error, at the prompt and in a thread"
+         (= 2 (count-occurrences "REPL is already running")))
   (check "no second REPL starts"
          (= 1 (count-occurrences "Welcome to Guidance")))
   (check "the REPL goes on" (output-contains? "→ alive")))
