@@ -551,7 +551,11 @@ poll_terminal_text (gint                       fd,
   char *           text = read_text (fd, self->input_pending);
 
   if (text == NULL)
-    return G_SOURCE_REMOVE;
+    {
+      /* The source removes itself; its id is no longer one. */
+      self->input_source = 0;
+      return G_SOURCE_REMOVE;
+    }
   append_program_text (self, text);
   g_free (text);
   return G_SOURCE_CONTINUE;
@@ -575,7 +579,10 @@ poll_terminal_prompt (gint                       fd,
   /* Read from the port */
   buf = read_text (fd, self->prompt_pending);
   if (buf == NULL)
-    return G_SOURCE_REMOVE;
+    {
+      self->prompt_source = 0;
+      return G_SOURCE_REMOVE;
+    }
 
   /* The REPL ends each prompt with a newline.  One read can hold more
    * than one prompt, or part of one: show the last complete one, and
@@ -680,8 +687,8 @@ read_text (int fd, GByteArray *pending)
   guint       old_len = pending->len;
   ssize_t     len;
   const char *data, *end;
-  gsize       valid_len, rest_len;
-  char *      text;
+  gsize       rest_len;
+  GString *   out;
 
   g_byte_array_set_size (pending, old_len + READ_LEN);
   len = read (fd, pending->data + old_len, READ_LEN);
@@ -705,27 +712,29 @@ read_text (int fd, GByteArray *pending)
     if (pending->data[i] == '\0')
       pending->data[i] = 0xff;
 
+  /* Take what is valid.  A byte that is not UTF-8 is replaced, and the
+   * text after it looked at afresh, unless it could be the start of a
+   * character that the read has cut short: that can only be at the
+   * end, and is kept for the next read. */
+  out = g_string_sized_new (pending->len);
   data = (const char *) pending->data;
-  if (g_utf8_validate (data, pending->len, &end))
+  rest_len = pending->len;
+  while (rest_len > 0)
     {
-      text = g_strndup (data, pending->len);
-      g_byte_array_set_size (pending, 0);
-      return text;
-    }
+      gboolean valid = g_utf8_validate (data, rest_len, &end);
 
-  valid_len = end - data;
-  rest_len = pending->len - valid_len;
-  if (g_utf8_get_char_validated (end, rest_len) == (gunichar) -2)
-    {
-      /* The rest is the start of a character.  Keep it. */
-      text = g_strndup (data, valid_len);
-      g_byte_array_remove_range (pending, 0, valid_len);
-      return text;
+      g_string_append_len (out, data, end - data);
+      rest_len -= end - data;
+      data = end;
+      if (valid
+          || g_utf8_get_char_validated (data, rest_len) == (gunichar) -2)
+        break;
+      g_string_append (out, "\357\277\275"); /* U+FFFD */
+      data++;
+      rest_len--;
     }
-
-  text = g_utf8_make_valid (data, pending->len);
-  g_byte_array_set_size (pending, 0);
-  return text;
+  g_byte_array_remove_range (pending, 0, pending->len - rest_len);
+  return g_string_free (out, FALSE);
 }
 
 /* Reads and shows what is waiting on FD now, without waiting for more.
