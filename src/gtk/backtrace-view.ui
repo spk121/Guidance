@@ -1,8 +1,20 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The Backtrace page: on the left the stack of the paused program,
+  innermost frame first; on the right the variables of the frame
+  chosen.
+
+  Both lists, their columns and their cells are here, the cells bound
+  to properties of GdnFrameInfo and GdnBindingInfo.  A frame's two
+  cells are buttons.  What they do depends on which row they are in,
+  and one of them on the row's place in the list, which only the cell
+  knows; so each has a handler, in guidance-backtrace-view.c, which is
+  given the cell.
+-->
 <interface>
   <requires lib="gtk" version="4.22"/>
   <template class="GdnBacktraceView" parent="GtkBox">
-    <child>                  
+    <child>
       <object class="GtkPaned">
         <property name="wide-handle">True</property>
         <property name="hexpand">True</property>
@@ -11,22 +23,96 @@
         <child>
           <object class="GtkFrame">
             <child>
-              <object class="GtkScrolledWindow" id="stack_window">
+              <object class="GtkScrolledWindow">
                 <property name="hexpand">True</property>
                 <property name="vexpand">True</property>
                 <child>
-                  <object class="GtkColumnView" id="stack_column_view">
-                    <property name="single-click-activate">True</property>
+                  <object class="GtkColumnView">
+                    <property name="model">
+                      <object class="GtkNoSelection">
+                        <property name="model">
+                          <object class="GListStore" id="frames">
+                            <property name="item-type">GdnFrameInfo</property>
+                          </object>
+                        </property>
+                      </object>
+                    </property>
                     <child>
-                      <object class="GtkColumnViewColumn" id="stack_frame_column">
+                      <object class="GtkColumnViewColumn">
                         <property name="title">Frame</property>
                         <property name="expand">True</property>
                         <property name="resizable">True</property>
+                        <property name="factory">
+                          <object class="GtkBuilderListItemFactory">
+                            <property name="bytes"><![CDATA[
+<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <template class="GtkColumnViewCell">
+    <property name="child">
+      <object class="GtkButton">
+        <signal name="clicked" handler="frame_button_clicked"/>
+        <property name="child">
+          <object class="GtkLabel">
+            <property name="xalign">0</property>
+            <property name="width-chars">16</property>
+            <property name="ellipsize">end</property>
+            <binding name="label">
+              <lookup name="name" type="GdnFrameInfo">
+                <lookup name="item">GtkColumnViewCell</lookup>
+              </lookup>
+            </binding>
+          </object>
+        </property>
+      </object>
+    </property>
+  </template>
+</interface>
+                            ]]></property>
+                          </object>
+                        </property>
                       </object>
                     </child>
                     <child>
-                      <object class="GtkColumnViewColumn" id="stack_location_column">
+                      <object class="GtkColumnViewColumn">
                         <property name="title">Location</property>
+                        <property name="factory">
+                          <object class="GtkBuilderListItemFactory">
+                            <property name="bytes"><![CDATA[
+<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <template class="GtkColumnViewCell">
+    <property name="child">
+      <object class="GtkButton">
+        <signal name="clicked" handler="location_button_clicked"/>
+        <binding name="sensitive">
+          <lookup name="has-location" type="GdnFrameInfo">
+            <lookup name="item">GtkColumnViewCell</lookup>
+          </lookup>
+        </binding>
+        <binding name="tooltip-text">
+          <lookup name="filename" type="GdnFrameInfo">
+            <lookup name="item">GtkColumnViewCell</lookup>
+          </lookup>
+        </binding>
+        <property name="child">
+          <object class="GtkLabel">
+            <property name="xalign">0</property>
+            <property name="width-chars">16</property>
+            <property name="ellipsize">start</property>
+            <binding name="label">
+              <lookup name="location" type="GdnFrameInfo">
+                <lookup name="item">GtkColumnViewCell</lookup>
+              </lookup>
+            </binding>
+          </object>
+        </property>
+      </object>
+    </property>
+  </template>
+</interface>
+                            ]]></property>
+                          </object>
+                        </property>
                       </object>
                     </child>
                   </object>
@@ -36,38 +122,107 @@
           </object>
         </child>
         <child>
-          <object class="GtkScrolledWindow" id="variables_window">
+          <object class="GtkScrolledWindow">
             <property name="hexpand">True</property>
             <property name="vexpand">True</property>
             <child>
-              <object class="GtkColumnView" id="variables_column_view">
+              <object class="GtkColumnView">
+                <property name="model">
+                  <object class="GtkNoSelection">
+                    <property name="model">
+                      <object class="GListStore" id="bindings">
+                        <property name="item-type">GdnBindingInfo</property>
+                      </object>
+                    </property>
+                  </object>
+                </property>
                 <child>
-                  <object class="GtkColumnViewColumn" id="variables_name_column">
+                  <object class="GtkColumnViewColumn">
                     <property name="title">Name</property>
                     <property name="resizable">True</property>
+                    <property name="factory">
+                      <object class="GtkBuilderListItemFactory">
+                        <property name="bytes"><![CDATA[
+<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <template class="GtkColumnViewCell">
+    <property name="child">
+      <object class="GtkLabel">
+        <property name="xalign">0</property>
+        <binding name="label">
+          <lookup name="name" type="GdnBindingInfo">
+            <lookup name="item">GtkColumnViewCell</lookup>
+          </lookup>
+        </binding>
+      </object>
+    </property>
+  </template>
+</interface>
+                        ]]></property>
+                      </object>
+                    </property>
                   </object>
                 </child>
                 <child>
-                  <object class="GtkColumnViewColumn" id="variables_value_column">
+                  <object class="GtkColumnViewColumn">
                     <property name="title">Value</property>
                     <property name="expand">True</property>
                     <property name="resizable">True</property>
+                    <property name="factory">
+                      <object class="GtkBuilderListItemFactory">
+                        <property name="bytes"><![CDATA[
+<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <template class="GtkColumnViewCell">
+    <property name="child">
+      <object class="GtkLabel">
+        <property name="xalign">0</property>
+        <property name="ellipsize">end</property>
+        <property name="single-line-mode">True</property>
+        <property name="hexpand">True</property>
+        <binding name="label">
+          <lookup name="display-value" type="GdnBindingInfo">
+            <lookup name="item">GtkColumnViewCell</lookup>
+          </lookup>
+        </binding>
+        <binding name="tooltip-text">
+          <lookup name="display-value" type="GdnBindingInfo">
+            <lookup name="item">GtkColumnViewCell</lookup>
+          </lookup>
+        </binding>
+      </object>
+    </property>
+  </template>
+</interface>
+                        ]]></property>
+                      </object>
+                    </property>
                   </object>
                 </child>
                 <child>
-                  <object class="GtkColumnViewColumn" id="variables_type_column">
+                  <object class="GtkColumnViewColumn">
                     <property name="title">Kind</property>
-                  </object>
-                </child>
-                <!-- Shown in the Kind and Value columns instead. -->
-                <child>
-                  <object class="GtkColumnViewColumn" id="variables_representation_column">
-                    <property name="visible">False</property>
-                  </object>
-                </child>
-                <child>
-                  <object class="GtkColumnViewColumn" id="variables_info_column">
-                    <property name="visible">False</property>
+                    <property name="factory">
+                      <object class="GtkBuilderListItemFactory">
+                        <property name="bytes"><![CDATA[
+<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <template class="GtkColumnViewCell">
+    <property name="child">
+      <object class="GtkLabel">
+        <property name="xalign">0</property>
+        <binding name="label">
+          <lookup name="kind" type="GdnBindingInfo">
+            <lookup name="item">GtkColumnViewCell</lookup>
+          </lookup>
+        </binding>
+      </object>
+    </property>
+  </template>
+</interface>
+                        ]]></property>
+                      </object>
+                    </property>
                   </object>
                 </child>
               </object>
