@@ -839,6 +839,15 @@ marked_port_write (SCM port, SCM src, size_t start, size_t count)
   return count;
 }
 
+/* Closing an error port closes its descriptor.  A program that closes
+ * its error port is given a new one for its next run; without this,
+ * each such run left a descriptor open. */
+static void
+marked_port_close (SCM port)
+{
+  close ((int) SCM_STREAM (port));
+}
+
 /*
  * This procedure creates a write-only, unbuffered Guile port that
  * writes to the terminal of MASTER_FD, marking all it writes as error
@@ -851,8 +860,13 @@ marked_port_from_unix_input_fd (int master_fd)
   SCM   port;
 
   if (marked_port_type == NULL)
-    marked_port_type =
-        scm_make_port_type ("gdn-error-port", NULL, marked_port_write);
+    {
+      marked_port_type =
+          scm_make_port_type ("gdn-error-port", NULL, marked_port_write);
+      scm_set_port_close (marked_port_type, marked_port_close);
+      /* Also when the collector finds one that was never closed. */
+      scm_set_port_needs_close_on_gc (marked_port_type, 1);
+    }
 
   slave_fd = open_pty_slave (master_fd, O_WRONLY);
   port = scm_c_make_port (marked_port_type, SCM_WRTNG, (scm_t_bits) slave_fd);
