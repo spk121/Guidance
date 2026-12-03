@@ -2042,6 +2042,16 @@ sends INPUT."
          (and (output-order? "joined" "Stopped." "→ alive")
               (not (output-contains? "not-reached")))))
 
+(define-test "misuse: gdn-top-repl called while it is running"
+  (run-repl (list '(eval "(gdn-top-repl)")
+                  '(eval "(call-with-new-thread gdn-top-repl)")
+                  '(eval "'alive")
+                  '(quit 0)))
+  (check "is an error" (output-contains? "REPL is already running"))
+  (check "no second REPL starts"
+         (= 1 (count-occurrences "Welcome to Guidance")))
+  (check "the REPL goes on" (output-contains? "→ alive")))
+
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 (format #t "~%~a known failure~:p, not counted~%" *known-failures*)

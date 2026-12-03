@@ -2026,7 +2026,12 @@ out to be a note: until its newline, if it begins with \";;; \"."
   filter)
 
 (define (gdn-top-repl)
-  "Kick off the REPL for Guidance.  Returns its exit status."
+  "Kick off the REPL for Guidance.  Returns its exit status.
+
+There is one REPL.  This is exported, so that C can call it, and so an
+expression can call it too, while it is running; that is an error."
+  (when *repl-thread*
+    (error "Guidance's REPL is already running"))
   (dynamic-wind
     (lambda () (set! *repl-thread* (current-thread)))
     top-repl

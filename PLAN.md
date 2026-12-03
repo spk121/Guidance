@@ -2398,8 +2398,11 @@ What goes wrong and is survived:
       `gdn-top-repl` runs in.  Seen: called in another thread with a
       Stop waiting, nothing is said and the Stop is still there; the
       next poll in the REPL thread stops the program.
-- [ ] **`(gdn-top-repl)` at the prompt** starts a second REPL inside
+- [x] **`(gdn-top-repl)` at the prompt** starts a second REPL inside
       the first: the welcome again, the command line applied again.
+
+      Fixed: it is an error, "Guidance's REPL is already running", at
+      the prompt and in a thread of the program.
 - [ ] **A wrong argument to one of Guidance's procedures is not a
       slip.**  `(add-trap-at-procedure-call! 42)` at the prompt
       enters error mode, with nothing on the stack to look at.  The
