@@ -1972,12 +1972,13 @@ the older ones.
       widgets that the items above read after the window is gone.
 
       Fixed: all eight call `gtk_widget_dispose_template`.
-- [ ] **`GtkShortcutsWindow` is deprecated from GTK 4.18.**  It is
-      fine on the versions Guidance asks for.  Noted for when the
-      minimum moves.
-
-      Left as it is: there is nothing to change on the versions
-      Guidance asks for.  It belongs to the rework below.
+- [x] **`GtkShortcutsWindow` is deprecated from GTK 4.18.**  It was
+      loaded by `GtkApplication` from `help-overlay.ui`.  GTK has
+      nothing to put in its place, and `GtkShortcutLabel`, which
+      draws a key, is deprecated with it.  The list of keys is now a
+      plain window of Guidance's own, `shortcuts-window.ui`, shown by
+      the action `win.show-shortcuts`, with the same key, Ctrl+?.
+      Seen: the key opens it, and Escape closes it.
 - [x] **Rows set in `bind` what belongs in `setup`.**  `frame_bind`
       and `name_bind` set the label's ellipsizing every time a row
       is bound, and test the label for NULL after using it.
@@ -2116,11 +2117,43 @@ looking and working as before:
       `enabled` by a binding, and reports a change by a signal, whose
       handler is the one procedure left for a cell.
       `guidance-trap-view.c` fell from 451 lines to 202.
-- [ ] Environment.
-- [ ] Modules.
-- [ ] Backtrace.
-- [ ] Source, Terminal and Peek, which have no lists: only their
-      naming in `guidance-window.ui`.
+- [x] **Environment.**  The first tree.  The tree's model is still
+      made in C, since what a row opens into is given by a
+      procedure; the columns and cells are in `environment-view.ui`.
+      A row of a tree is a `GtkTreeListRow` that holds the item, so a
+      cell's binding goes one step further, and the first column's
+      cell is a `GtkTreeExpander` bound to that row.
+- [x] **Modules.**  A tree in a `GtkListView`, each row a name and
+      two buttons.  The buttons name actions of the page,
+      `module.show-source` and `module.trap`, with targets bound to
+      properties of the row, and are shown only where another
+      property says they apply.  `guidance-module-view.c` has one
+      procedure for a row left: the one that hears a row being
+      opened, to ask for the module's procedures.
+- [x] **Backtrace.**  Two lists.  Seven sets of `setup`, `bind` and
+      `unbind` are gone, and two columns that were never shown.
+      `guidance-backtrace-view.c` fell from 771 lines to 287.
+- [x] **Source and Terminal**, which have no lists.  Their text
+      tags, menus, the entry's handlers and its key controller moved
+      into their markup, and each page's action became an action of
+      its class.  Peek is a text view in the window's own markup,
+      and had nothing to move.
+- [x] **The window.**  `guidance-window.ui` names every page by its
+      type and names the handlers of their signals;
+      `gdn_application_window_init` no longer makes or places a
+      page, or connects one.
+- [x] **The shortcuts window**, as told above under the use of GTK.
+
+Two things in the plan above were not done, on purpose:
+
+- The rows' properties do not notify.  Every row is made complete on
+  the REPL thread and never changed after; a value that changes
+  arrives as a new row.  A property that could be set later would
+  have to be set from the GTK thread only, which is a rule to keep
+  for no gain that an operator would see.  So the Environment page
+  still replaces the entries that changed.
+- Nothing sorts.  It is a few lines of markup now, for the Traps and
+  Modules pages, if it is wanted.
 
 What the first page taught:
 
@@ -2179,3 +2212,44 @@ What the second, Traps, added:
   from the row.
 - The taking of the list from the template is now two procedures in
   `guidance-xgtk.c`, used by both pages.
+
+What the rest added:
+
+- A button's handler is given its cell.  A frame's button must know
+  the frame's place in the stack, which no property of the frame
+  holds; only the cell knows it.  A handler named in a cell's markup
+  is called with the cell as its last argument, so the handler asks
+  the cell for the item and the position, and finds the page by
+  walking up from the button.  Seen: the second frame's button shows
+  its variables and the Terminal says "frame 1"; a location's button
+  opens the Source page at its line.
+- Text that is worked out from a row is a read-only property of the
+  row: a frame's `location`, "inventory.scm:10" or "N/A"; a
+  binding's `kind`, "local, f64"; its `display-value`.  The frame's
+  `filename` is nothing, not "", when it is unknown, so that the
+  tooltip bound to it is no tooltip, without relying on what GTK
+  does with an empty one.
+- An action's target must always be a value of the action's type.
+  The Modules page first left a row's `location-target` unset when
+  the row had no file, and GTK warned for every such row, though the
+  button was hidden.  The property now always gives a file and a
+  line, the file "" when there is none.
+- Nothing tells a page that a row of a tree was opened but the row
+  itself.  The expander's markup names a handler for when it is
+  given a row, and the page listens to the row from there, with the
+  expander as the connection's owner, so that it ends with the
+  widget.  GTK uses an expander again for another row, so the
+  handler first asks whether the expander still shows the row that
+  called.
+- Signals between a page and the window can be named in the
+  window's markup as well.  The handler is called with the window
+  last, as it was when connected in C, so the handlers did not
+  change.
+- An event controller can be a child of a widget in markup, with its
+  phase as a property; and a menu that C fills can be an empty
+  `<menu>` there, bound like a child.
+- With all the pages done, the seven views are 3,248 lines of C
+  where they were 4,269.  The row objects grew from 804 lines to
+  1,136, for their properties, and the `.ui` files from 806 to
+  1,594.  So there is a little more to read than before, not less.
+  As the first page found, the gain is in kind.
