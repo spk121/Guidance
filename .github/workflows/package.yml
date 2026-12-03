@@ -5,9 +5,9 @@
 #
 # It runs when a release tag is pushed, and when asked for by hand,
 # from the Actions page (Publish container package, Run workflow), with
-# the tag selected as the workflow ref.  The image is published under the tag's
-# name.  A pushed tag also moves `latest'; a run by hand does so
-# unless told not to, as for an old release.
+# the tag selected as the workflow ref.  The image is published under
+# the tag's name.  A pushed tag also moves `latest'; a run by hand
+# does so unless told not to, as for an old release.
 
 name: Publish container package
 
