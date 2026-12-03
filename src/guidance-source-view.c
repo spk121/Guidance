@@ -375,22 +375,25 @@ gdn_source_view_show_location (GdnSourceView *self,
   if (rel_path == NULL || *rel_path == '\0')
     return FALSE;
 
-  /* Read the file, unless it is shown already and has not changed
-   * since. */
-  if (g_strcmp0 (rel_path, self->rel_path) != 0 || file_changed (self))
-    {
-      /* Guile's load path as it is now: the REPL adds the directories
-       * of -L to it after the window is made, and a program can add
-       * more. */
-      char ** paths = gdn_lisp_get_paths ();
-      char *  abs_path = find_file (paths, rel_path);
-      char *  data, *text;
-      gsize   len;
-      gint64  sec = 0, nsec = 0, size = 0;
+  /* Find the file by Guile's load path as it is now: the REPL adds the
+   * directories of -L to it after the window is made, and a program
+   * can add more, so that a name which is relative to it may come to
+   * mean another file. */
+  char **paths = gdn_lisp_get_paths ();
+  char * abs_path = find_file (paths, rel_path);
 
-      g_strfreev (paths);
-      if (abs_path == NULL)
-        return FALSE;
+  g_strfreev (paths);
+  if (abs_path == NULL)
+    return FALSE;
+
+  /* Read the file, unless it is the one shown and has not changed
+   * since. */
+  if (g_strcmp0 (abs_path, self->abs_path) != 0 || file_changed (self))
+    {
+      char * data, *text;
+      gsize  len;
+      gint64 sec = 0, nsec = 0, size = 0;
+
       /* The time is read before the file: if the file changes between
        * the two, the next look finds it changed, and reads it again. */
       file_stamp (abs_path, &sec, &nsec, &size);
@@ -407,7 +410,7 @@ gdn_source_view_show_location (GdnSourceView *self,
       g_free (self->rel_path);
       self->rel_path = g_strdup (rel_path);
       g_free (self->abs_path);
-      self->abs_path = abs_path;
+      self->abs_path = g_strdup (abs_path);
       self->mtime_sec = sec;
       self->mtime_nsec = nsec;
       self->size = size;
@@ -421,6 +424,7 @@ gdn_source_view_show_location (GdnSourceView *self,
       xgtk_transcribe (note);
       g_free (note);
     }
+  g_free (abs_path);
 
   /* Remove any old highlighting */
   GtkTextIter start, end;
