@@ -2253,3 +2253,49 @@ What the rest added:
   1,136, for their properties, and the `.ui` files from 806 to
   1,594.  So there is a little more to read than before, not less.
   As the first page found, the gain is in kind.
+
+#### A last look at the top level
+
+After the rework, `main`, the application and the window were read
+once more for how they are made and taken down, and the signals were
+tried.
+
+Checked and found sound: closing the window marks it closed, removes
+its timers, lets go of the Lisp object's signals and disposes of the
+template; Quit destroys the window first and so goes the same way;
+Open Program holds the window while its dialog is open and looks at
+the mode again after; the shortcuts window goes with its parent; and
+`main` puts `XDG_CACHE_HOME` back before anything else runs.  Seen:
+Quit while a program loops ends Guidance in about 140 ms, status 0.
+
+- [ ] **An interrupt from the terminal does nothing.**  Seen:
+      `kill -INT`, at the prompt and while a program loops, leaves
+      Guidance running and the program too, with nothing said.
+      `kill -TERM` ends it at once, status 143, with nothing taken
+      down.  Nothing in Guidance handles signals.  Both should quit
+      as the Quit action does.
+- [ ] **The application is an empty class, set up from outside.**
+      `activate` and `command-line` are connected as signals where
+      the class's own `startup` and `activate` would do; the keys
+      are given to the actions at every activation; the Quit action
+      is made in `gdn_application_new`; and
+      `G_APPLICATION_HANDLES_COMMAND_LINE` is set although
+      GApplication is given no arguments.  The window's size is in
+      its markup and again, different, where it is made.
+- [ ] **The window does the application's work.**  Its `init` loads
+      the style sheet for the whole display.  A fault in the style
+      sheet stops Guidance with `g_error`.
+- [ ] **The window's actions are made one at a time**, thirteen of
+      them, by a helper; a table of `GActionEntry` is the usual
+      form.
+- [ ] **Dead weight in the window.**  Nine template children are
+      bound and never used; the markup has ids that nothing refers
+      to, and a title label that repeats the window's title;
+      `<glib-unix.h>` is included in two files that use nothing
+      from it; and handlers check their arguments by comparing the
+      names of types as strings.
+
+Left as it is: the window makes the Lisp object and starts the REPL.
+That is the application's work too, and a second window would start
+a second REPL; but only one window is ever made, and moving it is a
+larger change with nothing to show for it.
