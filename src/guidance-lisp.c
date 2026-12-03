@@ -51,9 +51,11 @@ extern void gdn_application_window_guile_init (void);
 struct _GdnLisp
 {
   GObject parent;
-  SCM original_input_port;  /* Stores Guile's default `current-input-port` */
-  SCM original_output_port; /* Stores Guile's default `current-output-port` */
-  SCM original_error_port;  /* Stores Guile's default `current-error-port` */
+  /* The SCM values below are in memory that Guile's collector does
+   * not scan.  Each is also held where it does look: the ports by
+   * variables of the module (gdn ports), and the thread by Guile for
+   * as long as it runs.  Do not add one here that nothing else
+   * holds. */
   int input_fd;
   SCM output_port;     /* A substitute `current-output-port` */
   SCM output_port_var; /* A Guile variable that holds output_port */
@@ -199,12 +201,10 @@ static void
 gdn_lisp_init (GdnLisp *self)
 {
   /* Create all the ports that bridge the worlds of GTK and Guile */
-  self->original_input_port = scm_current_input_port ();
   self->output_fd = unix_pty_fd_new ();
   self->input_port = port_from_unix_output_fd (self->output_fd);
   scm_set_current_input_port (self->input_port);
 
-  self->original_output_port = scm_current_output_port ();
   self->input_fd = unix_pty_fd_new ();
   self->output_port = port_from_unix_input_fd (self->input_fd);
   scm_set_current_output_port (self->output_port);
@@ -212,7 +212,6 @@ gdn_lisp_init (GdnLisp *self)
   /* Errors go to the same pseudoterminal as the output, so that the
    * Terminal shows the two in the order they were written.  What
    * Guile's error port writes is marked, to be shown as errors. */
-  self->original_error_port = scm_current_error_port ();
   self->error_port = marked_port_from_unix_input_fd (self->input_fd);
   scm_set_current_error_port (self->error_port);
 
