@@ -356,8 +356,7 @@ module_update_free (gpointer data)
  * A module that is listed already keeps its row.  The list used to be
  * replaced whole, with a new row for every module, each time one was
  * loaded; a module that the operator had opened then closed, and the
- * procedures under it were thrown away.  Only the rows between the
- * first and the last that differ are changed. */
+ * procedures under it were thrown away. */
 static gboolean
 apply_module_update (gpointer data)
 {
@@ -368,7 +367,6 @@ apply_module_update (gpointer data)
   guint         n_new = u->modules->len;
   GHashTable *  listed = g_hash_table_new_full (g_str_hash, g_str_equal, NULL,
                                                 g_object_unref);
-  guint         head = 0, tail = 0;
 
   /* In place of each new row for a module that is listed, with the
    * same file, the row that it has. */
@@ -394,27 +392,50 @@ apply_module_update (gpointer data)
         }
     }
 
-  while (head < n_old && head < n_new)
+  /* Walk the two lists together, and make the one the other by single
+   * insertions and removals.  A row that stays is never taken out and
+   * put back, even between two that are new: that would close it as
+   * surely as replacing the whole list did. */
+  GHashTable *present = g_hash_table_new (NULL, NULL);
+  guint       pos = 0, next = 0;
+
+  for (guint i = 0; i < n_old; i++)
     {
-      GdnModuleInfo *old = g_list_model_get_item (model, head);
-      gboolean       same = old == u->modules->pdata[head];
-      g_object_unref (old);
-      if (!same)
-        break;
-      head++;
+      GdnModuleInfo *info = g_list_model_get_item (model, i);
+      g_hash_table_add (present, info);
+      g_object_unref (info);
     }
-  while (tail < n_old - head && tail < n_new - head)
+  while (pos < g_list_model_get_n_items (model) || next < n_new)
     {
-      GdnModuleInfo *old = g_list_model_get_item (model, n_old - 1 - tail);
-      gboolean       same = old == u->modules->pdata[n_new - 1 - tail];
-      g_object_unref (old);
-      if (!same)
-        break;
-      tail++;
+      GdnModuleInfo *have = g_list_model_get_item (model, pos); /* or NULL */
+      GdnModuleInfo *want = next < n_new ? u->modules->pdata[next] : NULL;
+
+      if (have != NULL && have == want)
+        {
+          pos++;
+          next++;
+        }
+      else if (want != NULL && !g_hash_table_contains (present, want))
+        {
+          g_list_store_insert (store, pos, want);
+          g_hash_table_add (present, want);
+          pos++;
+          next++;
+        }
+      else if (have != NULL)
+        {
+          /* A row that is no longer wanted; or one that is, further
+           * on, out of its order, which is put back when it is come
+           * to. */
+          g_hash_table_remove (present, have);
+          g_list_store_remove (store, pos);
+        }
+      else
+        /* A module named twice in the update: it has its row. */
+        next++;
+      g_clear_object (&have);
     }
-  if (head + tail < n_old || head + tail < n_new)
-    g_list_store_splice (store, head, n_old - head - tail,
-                         u->modules->pdata + head, n_new - head - tail);
+  g_hash_table_unref (present);
   g_hash_table_unref (listed);
   return G_SOURCE_REMOVE;
 }
