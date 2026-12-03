@@ -1900,6 +1900,267 @@ seconds the step took, or #f if it was stopped."
     (check "the line ran" (output-contains? "= mapped"))))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+;; Wrong usage
+;;
+;; What the REPL and the procedures that it exports do when they are
+;; given the wrong thing: by the operator, by the program, or in a
+;; request.  Whatever it is, the REPL has to go on.
+
+(define %unprintable "#<a value that cannot be printed>")
+
+;; Defines make-bad, which makes a record whose printer fails.
+(define %define-make-bad
+  (list '(eval "(use-modules (srfi srfi-9) (srfi srfi-9 gnu))")
+        '(eval "(define-record-type bad (make-bad) bad?)")
+        '(eval "(set-record-type-printer! bad
+                  (lambda (record port) (error \"no printer\")))")))
+
+(define-test "misuse: a value that cannot be printed, as a result"
+  (run-repl (append %define-make-bad
+                    (list '(eval "(make-bad)")
+                          '(eval "(values 1 (make-bad) 3)")
+                          '(eval "'alive")
+                          '(quit 0))))
+  (check "says so in its place"
+         (output-order? (string-append "→ " %unprintable)
+                        "→ 1" (string-append "→ " %unprintable) "→ 3"))
+  (check "the REPL goes on" (output-contains? "→ alive")))
+
+(define-test "misuse: a value that cannot be printed, in a frame"
+  (run-repl
+   (append %define-make-bad
+           (list '(eval "(define (f x y) (_break_) (list x y))")
+                 '(eval "(f 1 (make-bad))")
+                 (checkpoint "the frame keeps its call"
+                             (lambda ()
+                               (string-prefix? "(f" (top-frame-call)))
+                             '(wake #f))
+                 (checkpoint "and its other variable"
+                             (lambda () (equal? (top-frame-binding "x") "1"))
+                             '(wake #f))
+                 (checkpoint "and says what it cannot print"
+                             (lambda ()
+                               (equal? (top-frame-binding "y") %unprintable))
+                             '(continue #f))
+                 '(quit 0))))
+  (check "the program goes on" (output-contains? "The REPL has ended")))
+
+(define-test "misuse: a value that cannot be printed, in a peek"
+  (run-repl (append %define-make-bad
+                    (list '(eval "(bad? (_pk_ 1 (make-bad)))")
+                          '(quit 0))))
+  (check "the peek is logged"
+         (member (string-append "(1 " %unprintable ")") (peeks)))
+  (check "and the value returned" (output-contains? "→ #t")))
+
+(define-test "misuse: a value that cannot be printed, in an error"
+  (run-repl (append %define-make-bad
+                    (list '(eval "(error \"bad thing:\" (make-bad))")
+                          '(eval "(throw 'oops (make-bad))")
+                          '(eval "'alive")
+                          '(quit 0))))
+  (check "the errors are reported, with what can be printed"
+         (output-order?
+          (string-append "Uncaught exception misc-error: (#f \"bad thing: ~S\" "
+                         %unprintable " #f)")
+          (string-append "Uncaught exception oops: (" %unprintable ")")))
+  (check "the REPL goes on" (output-contains? "→ alive")))
+
+(define-test "misuse: --use-srfi with a number that no SRFI has"
+  (run-repl (list '(eval "(xcons 1 2)")
+                  '(quit 0))
+            "--use-srfi=9999,1")
+  (check "says so" (output-contains? "guidance: there is no SRFI 9999"))
+  (check "the others are used" (output-contains? "→ (2 . 1)")))
+
+(define (requests input . requests)
+  "A script element that queues each of REQUESTS, whatever it is, then
+sends INPUT."
+  (lambda ()
+    (for-each push-request! requests)
+    input))
+
+(define-test "misuse: requests of the wrong shape"
+  (run-repl (list (requests '(wake #f)
+                            42
+                            '()
+                            '(set-program 42)
+                            '(set-program)
+                            '(add-source-trap "/nonexistent.scm" -3)
+                            '(add-source-trap 42 1)
+                            '(add-proc-trap car cdr)
+                            '(delete-trap "x")
+                            '(select-frame 1.5)
+                            '(module-procedures 42))
+                  (requests '(wake #f)
+                            '(add-proc-trap-by-name "(guile)" "%load-path")
+                            '(delete-trap 9999))
+                  '(eval "'alive")
+                  '(quit 0)))
+  (check "each is reported" (= 10 (count-occurrences "Unknown request")))
+  (check "a trap is not set on what is not a procedure"
+         (output-contains? "Not a procedure"))
+  (check "no trap was made" (null? (list-traps)))
+  (check "the REPL goes on" (output-contains? "→ alive")))
+
+(define-test "misuse: inputs of the wrong shape"
+  (run-repl (list '(eval 42)
+                  42
+                  '()
+                  '(run)
+                  '("eval" "1")
+                  '(eval "'alive")
+                  '(quit 0)))
+  (check "each is reported" (= 5 (count-occurrences "Unknown input")))
+  (check "the REPL goes on" (output-contains? "→ alive")))
+
+(define-test "misuse: a load path that is not a list"
+  (let ((saved %load-path))
+    (dynamic-wind
+      (lambda () #t)
+      (lambda ()
+        (run-repl (list '(eval "(set! %load-path 42)")
+                        '(eval "'alive")
+                        '(quit 0))))
+      (lambda () (set! %load-path saved))))
+  (check "the REPL goes on" (output-contains? "→ alive")))
+
+(define-test "misuse: gdn-async-poll called in another thread"
+  (run-repl (list '(eval "(begin
+                            (request-stop!)
+                            (join-thread (call-with-new-thread gdn-async-poll))
+                            (display \"joined\\n\")
+                            (gdn-async-poll)
+                            'not-reached)")
+                  '(eval "'alive")
+                  '(quit 0)))
+  (check "does nothing there"
+         (and (output-contains? "joined")
+              (not (output-contains? "unknown prompt"))
+              (not (output-contains? "ended the thread"))))
+  (check "the Stop is still there to be taken"
+         (and (output-order? "joined" "Stopped." "→ alive")
+              (not (output-contains? "not-reached")))))
+
+(define-test "misuse: gdn-top-repl called while it is running"
+  (run-repl (list '(eval "(gdn-top-repl)")
+                  '(eval "(join-thread (call-with-new-thread gdn-top-repl))")
+                  '(eval "'alive")
+                  '(quit 0)))
+  (check "is an error, at the prompt and in a thread"
+         (= 2 (count-occurrences "REPL is already running")))
+  (check "no second REPL starts"
+         (= 1 (count-occurrences "Welcome to Guidance")))
+  (check "the REPL goes on" (output-contains? "→ alive")))
+
+(define (raises? key thunk)
+  "True if THUNK raises an exception with KEY."
+  (catch #t
+    (lambda () (thunk) #f)
+    (lambda (k . args) (eq? k key))))
+
+(define (check-refused key description thunk)
+  (check (format #f "~a is refused" description) (raises? key thunk)))
+
+(define (this-frame) (stack-ref (make-stack #t) 0))
+
+(define-test "misuse: a wrong argument to a procedure of Guidance, at the prompt"
+  (run-repl (list '(eval "(add-trap-at-procedure-call! 42)")
+                  '(eval "(gdn-get-backtrace 43)")
+                  '(eval "(gdn-trap-at-line 44 1 car)")
+                  '(eval "(_break_ 45)")
+                  '(eval "'alive")
+                  '(quit 0)))
+  (check "each is reported"
+         (output-order? "add-trap-at-procedure-call!: Wrong type argument in position 1: 42"
+                        "gdn-get-backtrace: Wrong type argument in position 1: 43"
+                        "gdn-trap-at-line: Wrong type argument in position 1: 44"
+                        "Wrong number of arguments"))
+  (check "as a slip, not in error mode" (not (memq 'error (modes))))
+  (check "no trap was made" (null? (list-traps)))
+  (check "the REPL goes on" (output-contains? "→ alive")))
+
+(define-test "misuse: gdn-get-backtrace"
+  (check "#f is no frames" (equal? (gdn-get-backtrace #f) #()))
+  (check "and so is the empty list" (equal? (gdn-get-backtrace '()) #()))
+  (check "a list of frames is taken"
+         (= 1 (vector-length (gdn-get-backtrace (list (this-frame)) #t))))
+  (for-each (lambda (bad)
+              (check-refused 'wrong-type-arg (format #f "~s" bad)
+                             (lambda () (gdn-get-backtrace bad))))
+            (list 42 "frames" '(1 2) (vector) #t))
+  (check-refused 'wrong-type-arg "an improper list"
+                 (lambda () (gdn-get-backtrace (cons (this-frame) 5)))))
+
+(define-test "misuse: gdn-trap-at-line"
+  (let ((file (program "procs.scm"))
+        (handler (lambda (frame) #t)))
+    (define (refused key description . args)
+      (check-refused key description
+                     (lambda () (apply gdn-trap-at-line args))))
+    (refused 'wrong-type-arg "a file that is a number" 42 3 handler)
+    (refused 'wrong-type-arg "a file that is a symbol" 'procs.scm 3 handler)
+    (refused 'wrong-type-arg "a relative file" "procs.scm" 3 handler)
+    (refused 'wrong-type-arg "a line that is a string" file "3" handler)
+    (refused 'wrong-type-arg "a line with a fraction" file 1.5 handler)
+    (refused 'out-of-range "line 0" file 0 handler)
+    (refused 'out-of-range "a line below 0" file -5 handler)
+    (refused 'wrong-type-arg "a handler that is not a procedure" file 3 42)
+    (refused 'wrong-type-arg "frames that are not a list" file 3 handler 42)
+    (refused 'wrong-type-arg "frames that are not frames" file 3 handler
+             '(1 2))
+    (let ((trap (gdn-trap-at-line file 3 handler (list (this-frame)))))
+      (check "what is right is taken" (procedure? trap))
+      ;; Disable it, which takes its hook off the VM.
+      (trap))))
+
+(define-test "misuse: the traps on bindings"
+  (check-refused 'wrong-type-arg "a trap on what is not a variable"
+                 (lambda () (gdn-trap-at-binding 42 car)))
+  (check-refused 'wrong-type-arg "a handler that is not a procedure"
+                 (lambda () (gdn-trap-at-binding (make-variable car) 42)))
+  (check-refused 'wrong-type-arg "the binding of what is not a procedure"
+                 (lambda () (gdn-procedure-binding 42 (current-module))))
+  (check-refused 'wrong-type-arg "a module that is not one"
+                 (lambda () (gdn-procedure-binding car '(guile))))
+  (check-refused 'wrong-type-arg "add-trap-at-procedure-call! with a string"
+                 (lambda () (add-trap-at-procedure-call! "car"))))
+
+(define-test "misuse: gdn-parse-command-line"
+  (for-each (lambda (bad)
+              (check-refused 'wrong-type-arg (format #f "~s" bad)
+                             (lambda () (gdn-parse-command-line bad))))
+            (list 42 "x.scm" '(1) '("x.scm" foo) '("x.scm" . "y")))
+  (let ((options (gdn-parse-command-line '("" "arg"))))
+    (check "an empty name is no program"
+           (and (not (assq-ref options 'script))
+                (null? (assq-ref options 'arguments))
+                (pair? (assq-ref options 'errors)))))
+  (let ((options (gdn-parse-command-line '("-e" "" "x.scm"))))
+    (check "an empty name is no function"
+           (and (not (assq-ref options 'entry))
+                (pair? (assq-ref options 'errors))
+                (equal? (assq-ref options 'script) "x.scm")))))
+
+(define-test "misuse: an exception whose arguments do not suit its message"
+  (run-repl (list '(eval "(throw 'misc \"who\" \"bad ~a ~a\" '(1) #f)")
+                  '(eval "(scm-error 'misc #f \"fine ~a ~s\" '(1 \"x\") #f)")
+                  '(eval "(throw 'odd 1 2 3 4)")
+                  '(eval "(throw 'bare)")
+                  '(eval "'alive")
+                  '(quit 0)))
+  (check "is reported as it is"
+         (output-contains?
+          "Uncaught exception misc: (\"who\" \"bad ~a ~a\" (1) #f)"))
+  (check "with nothing about format" (not (output-contains? "FORMAT")))
+  (check "one that suits is reported as before"
+         (output-contains? "fine 1 \"x\""))
+  (check "and so are others"
+         (output-order? "Uncaught exception odd: (1 2 3 4)"
+                        "Uncaught exception bare: ()"))
+  (check "the REPL goes on" (output-contains? "→ alive")))
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 (format #t "~%~a known failure~:p, not counted~%" *known-failures*)
 (format #t "~a failure~:p~%" *failures*)

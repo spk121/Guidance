@@ -2328,3 +2328,143 @@ Left as it is: the window makes the Lisp object and starts the REPL.
 That is the application's work too, and a second window would start
 a second REPL; but only one window is ever made, and moving it is a
 larger change with nothing to show for it.
+
+## The Scheme code, used wrongly
+
+A review of `src/gdn/repl.scm` and `src/gdn/lib.scm` for what they do
+when they are given the wrong thing.  `(gdn repl)` exports
+`gdn-top-repl`, `gdn-async-poll`, `_break_` and `_pk_`, and replaces
+`add-trap-at-procedure-call!`.  C calls `gdn-top-repl`,
+`gdn-async-poll` and `gdn-get-backtrace`, and queues the requests and
+the operator's input that the REPL passes to the rest.  But both
+modules are used in `(guile-user)`, so the operator, and the program,
+can call every export of both with anything.  Each item below was
+seen, in the tests' harness or in Guidance itself.
+
+What ends the REPL, after which the window echoes what is typed and
+nothing answers:
+
+- [x] **A value that cannot be printed.**  A record whose printer
+      raises an error, returned by an expression at the prompt, ends
+      the REPL: `print-return-values` is outside every handler.  As a
+      local variable at a pause, it costs the frame its whole entry
+      on the Backtrace page: the call, the location and every other
+      variable.  Given to `_pk_`, the peek is lost and the printer's
+      error is raised in the program.
+
+      Fixed: `gdn-object->string` writes a value and cannot fail; where
+      the printer fails it gives `#<a value that cannot be printed>`.
+      Results, the arguments and variables of a frame, peeks and the
+      values that Step Out reports are written with it.  An error
+      whose arguments cannot be printed is reported as that.  Seen:
+      the result is shown as such and the REPL goes on; the frame
+      keeps its call and its other variables; the peek is logged and
+      `_pk_` returns the value.
+- [x] **`--use-srfi=9999`.**  "Guile has exited.  Key: misc-error
+      Args: (#f "no code for module ~S" ((srfi srfi-9999)) #f)".
+      `gdn-top-repl` applies the command line outside every handler.
+
+      Fixed: each SRFI is used on its own, and one that cannot be is
+      reported: "guidance: there is no SRFI 9999 to use". The REPL
+      starts, with the others in use.
+- [x] **A request or an input of the wrong shape.**  The request
+      `(set-program 42)` is stored and ends the REPL at the next
+      prompt, in `basename`; the input `(eval 42)` ends it in
+      `open-input-string`.  A request that is `42` or `()`, or
+      `(add-source-trap "/nonexistent.scm" -3)`, is survived, with
+      a raw error from `car` or a breakpoint at line -3.  C sends
+      none of these today.  And `(set! %load-path 42)` at the prompt
+      ends the REPL where the pages are refreshed.
+
+      Fixed: a request is checked against the requests there are, with
+      the types of their arguments, before anything is done with it, and
+      an input likewise; what does not fit is reported, "Unknown request
+      (set-program 42)", and ignored.  A line below 1 is such a request.
+      A trap by name on what is not a procedure is refused.  Each page
+      is refreshed on its own, and one that fails is reported while the
+      others are done; so with a load path of 42 the REPL says so at
+      each prompt, and goes on.
+
+What goes wrong and is survived:
+
+- [x] **`gdn-async-poll` in another thread.**  Called there, as
+      `(call-with-new-thread gdn-async-poll)` does, it takes the
+      operator's Stop and fails with "Abort to unknown prompt", and
+      the program is not stopped; a Pause becomes "The program could
+      not be paused here."  It should do nothing outside the REPL
+      thread.
+
+      Fixed: it does nothing unless it is in the thread that
+      `gdn-top-repl` runs in.  Seen: called in another thread with a
+      Stop waiting, nothing is said and the Stop is still there; the
+      next poll in the REPL thread stops the program.
+- [x] **`(gdn-top-repl)` at the prompt** starts a second REPL inside
+      the first: the welcome again, the command line applied again.
+
+      Fixed: it is an error, "Guidance's REPL is already running", at
+      the prompt and in a thread of the program.
+- [x] **A wrong argument to one of Guidance's procedures is not a
+      slip.**  `(add-trap-at-procedure-call! 42)` at the prompt
+      enters error mode, with nothing on the stack to look at.  The
+      frame that defeats `slip-of-the-operator?` is that of the
+      primitive that failed, which has no source.
+
+      Fixed: a frame with no source, which is a primitive's, is not
+      counted when deciding whether an error is a slip; and
+      `add-trap-at-procedure-call!` checks its argument itself.  Seen:
+      wrong arguments to it, to `gdn-get-backtrace`, to
+      `gdn-trap-at-line` and to `_break_` are each reported in one line,
+      and the prompt returns.
+- [x] **`gdn-get-backtrace` takes anything.**  `'(1 2)` gives two
+      entries of nothing, `"(λ)"` and `"(top level)"`; an improper
+      list fails in `map`; a vector or 42 gives `#()`.
+
+      Fixed: it takes `#f` or a proper list of frames, and anything else
+      is a `wrong-type-arg` error that names it, raised before anything
+      is done.
+- [x] **`gdn-trap-at-line` takes anything.**  A file that is 42, a
+      line that is 0, -5 or 1.5, a handler that is not a procedure:
+      all make a trap, which never fires or fails when it does.
+      `"3"` for the line fails in `-`.
+
+      Fixed: the file must be a string and an absolute path, the line an
+      exact integer of 1 or more, the handler a procedure and the frames
+      a list of frames.  Anything else is a `wrong-type-arg` or
+      `out-of-range` error, and no trap is made.  `gdn-trap-at-binding`
+      and `gdn-procedure-binding` check theirs likewise.
+- [x] **`gdn-parse-command-line`**: an argument that is not a string,
+      or arguments that are not a list, fail in `string=?` or `car`;
+      `""` becomes the program; `-e ""` gives the symbol with no
+      name.
+
+      Fixed: the arguments must be a list of strings.  An empty string
+      where the program should be is reported, "the name of the program
+      is empty", and there is then no program; `-e ""` is reported as a
+      function that cannot be read.
+- [x] **An exception with arguments like an error's but wrong.**
+      `(throw 'misc "who" "bad ~a ~a" '(1) #f)` prints "FORMAT:
+      INTERNAL ERROR IN FORMAT-ERROR!" and "Error while printing
+      exception."
+
+      Fixed: where `display-error` cannot print an exception, the
+      exception is shown as it is, each argument written on its own:
+      `Uncaught exception misc: ("who" "bad ~a ~a" (1) #f)`. An argument
+      that cannot be printed is shown as that, and the rest are kept.
+- [x] **Two rows of the Environment page are in the wrong unit.**
+      "CPU CU Time" and "CPU CS Time" are not divided by
+      `internal-time-units-per-second`, as the rows beside them are.
+
+      Fixed: both are divided as the others are.  There is no test: with
+      no child processes to wait for, both are 0 either way.
+
+Seen to be right: circular lists as locals, peeks and results;
+`_pk_` with no arguments and from another thread; `_break_` with
+arguments, and from another thread; `gdn-module-procedures` with
+anything; `(throw 'y)`, `(raise-exception 'sym)`, `(exit "foo")`,
+`(exit 3.5)`, `(exit 1 2)`; a request for a frame that is not there;
+`call-with-new-thread` with 42; an `environ` with odd entries.
+
+Left as they are: the other exports of `(gdn lib)`, such as
+`code-extent` and `ip-in-ranges?`, fail with the error of whichever
+primitive first meets the wrong argument.  Only `(gdn repl)` calls
+them, with what it has just been given by Guile.

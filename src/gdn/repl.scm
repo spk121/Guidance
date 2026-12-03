@@ -42,6 +42,7 @@
   #:use-module (gdn ports)
   #:use-module (gdn widgets)
   #:use-module (ice-9 format)
+  #:use-module (ice-9 match)
   #:use-module ((rnrs io ports) #:select (make-custom-textual-output-port))
   #:use-module (ice-9 suspendable-ports)
   #:use-module (srfi srfi-1)
@@ -295,7 +296,23 @@ the current error port and *unspecified* is returned."
 
 (define (print-exception-message port key args)
   "Displays a one-line description of an exception, which was thrown
-with KEY and ARGS."
+with KEY and ARGS.  This does not fail: if the description cannot be
+made, because one of ARGS has a printer that fails, it says only that
+much."
+  (display
+   (catch #t
+     (lambda ()
+       (call-with-output-string
+         (lambda (port) (describe-exception port key args))))
+     (lambda _
+       (format #f "Uncaught exception ~a, whose arguments cannot be \
+printed~%" (gdn-object->string key))))
+   port))
+
+(define (describe-exception port key args)
+  (define (plainly)
+    (format port "Uncaught exception ~a: (~a)~%" key
+            (string-join (map gdn-object->string args))))
   (cond
    ;; (who message form subform)
    ((and (eq? key 'syntax-error) (= (length args) 4))
@@ -305,9 +322,21 @@ with KEY and ARGS."
          (or (not (car args)) (symbol? (car args)) (string? (car args)))
          (string? (cadr args))
          (or (not (caddr args)) (list? (caddr args))))
-    (apply display-error #f port args))
+    ;; The arguments may still not suit the message: too few of them,
+    ;; or one that cannot be printed.  display-error then says a good
+    ;; deal about `format' and ends with these words; the exception as
+    ;; it is says more.
+    (let* ((void (%make-void-port "w"))
+           (text (parameterize ((current-output-port void)
+                                (current-error-port void))
+                   (call-with-output-string
+                     (lambda (port)
+                       (apply display-error #f port args))))))
+      (if (string-contains text "Error while printing exception.")
+          (plainly)
+          (display text port))))
    (else
-    (format port "Uncaught exception ~a: ~s~%" key args))))
+    (plainly))))
 
 (define (show-prompt prompt)
   "Shows PROMPT in the GUI.  Each ends with a newline, so that the GUI
@@ -320,7 +349,7 @@ can tell two prompts that arrive together apart."
 values."
   (for-each (lambda (val)
               (unless (unspecified? val)
-                (say "→ ~s~%" val)))
+                (say "→ ~a~%" (gdn-object->string val))))
             return-vals))
 
 (define (read-all-from-string str)
@@ -509,11 +538,19 @@ to the Source page."
   (gdn-set-source-breakpoints! *gdn-source-view* (line-breakpoints)))
 
 (define (refresh-views!)
-  "Updates the information pages of the GUI."
-  (gdn-update-environments! *gdn-environment-view* (gdn-get-environment))
-  (refresh-traps!)
-  (gdn-update-threads! *gdn-thread-view* (thread-rows))
-  (refresh-modules!))
+  "Updates the information pages of the GUI.  This does not fail: a
+page that cannot be brought up to date is reported, and the others are
+still done.  The program can leave Guile in a state that one of them
+cannot read, as with a load path that is not a list."
+  (for-each
+   print-error-on-exception
+   (list (lambda ()
+           (gdn-update-environments! *gdn-environment-view*
+                                     (gdn-get-environment)))
+         refresh-traps!
+         (lambda ()
+           (gdn-update-threads! *gdn-thread-view* (thread-rows)))
+         refresh-modules!)))
 
 (define (enable-trap-hooks!)
   "Guile only checks traps when the VM trace level is positive.
@@ -542,6 +579,9 @@ error."
       (error "No such module" module-name-string))
     (unless variable
       (error "No such procedure" symbol-string))
+    (unless (and (variable-bound? variable)
+                 (procedure? (variable-ref variable)))
+      (error "Not a procedure" symbol-string))
     (values variable symbol)))
 
 (define (add-binding-trap! variable name)
@@ -563,6 +603,10 @@ If PROC is the value of a binding with its own name, as a procedure
 made with `define' is, the trap is for the binding.  So it goes on
 working when the program is run again, which defines the procedure
 again.  Otherwise it is Guile's trap, for PROC itself."
+  (unless (procedure? proc)
+    (scm-error 'wrong-type-arg "add-trap-at-procedure-call!"
+               "Wrong type argument in position 1: ~S"
+               (list proc) (list proc)))
   (call-with-values (lambda () (gdn-procedure-binding proc (current-module)))
     (lambda (variable name)
       (if variable
@@ -607,12 +651,26 @@ the load path, stay as they are."
   (show-program-source!)
   (say "~&Press Run (F5) to run ~a.~%" (program-name)))
 
+(define (request-well-formed? request)
+  "True if REQUEST is one of the requests that process-request handles,
+with arguments of the right types."
+  (match request
+    (('add-proc-trap (? procedure?)) #t)
+    (('add-proc-trap-by-name (? string?) (? string?)) #t)
+    (('add-source-trap (? string?) (? exact-integer? line)) (>= line 1))
+    (((or 'enable-trap 'disable-trap 'delete-trap) (? exact-integer?)) #t)
+    (('module-procedures (? string?)) #t)
+    (('set-program (? string?)) #t)
+    (('select-frame (? exact-integer?)) #t)
+    (_ #f)))
+
 (define (process-request request)
   "Handles one request from the GUI.  A request is a list whose first
-element says what it is."
+element says what it is.  One that is not as it should be is reported
+and otherwise ignored."
   (print-error-on-exception
    (lambda ()
-     (case (car request)
+     (case (and (request-well-formed? request) (car request))
        ;; (add-proc-trap PROCEDURE)
        ((add-proc-trap)
         (report-new-trap (add-trap-at-procedure-call! (cadr request))))
@@ -651,7 +709,7 @@ element says what it is."
                     index
                     (frame-location (list-ref frames index))))))
        (else
-        (say-error "Unknown request ~s~%" request))))))
+        (say-error "~&Unknown request ~a~%" (gdn-object->string request)))))))
 
 (define (process-requests!)
   "Handles any requests queued by the GUI."
@@ -664,14 +722,27 @@ element says what it is."
         (enable-trap-hooks!))
       (refresh-traps!))))
 
+(define (input-well-formed? input)
+  "True if INPUT is a list (ACTION DATA), as gdn-get-user-input should
+return, with a string for the expression of an eval."
+  (match input
+    (('eval (? string?)) #t)
+    (('eval _) #f)
+    (((? symbol?) _) #t)
+    (_ #f)))
+
 (define (get-action)
   "Waits for the operator's next action, handling any requests that
-arrive in the meantime.  Returns a list (ACTION DATA)."
+arrive in the meantime.  Returns a list (ACTION DATA).  An input that
+is not such a list is reported and otherwise ignored."
   (let loop ()
     (process-requests!)
     (let ((input (gdn-get-user-input *gdn-lisp*)))
       (process-requests!)
       (cond
+       ((not (input-well-formed? input))
+        (say-error "~&Unknown input ~a~%" (gdn-object->string input))
+        (loop))
        ((eq? (car input) 'wake)
         ;; The GUI also wakes the REPL when the operator presses Stop
         ;; while the program is paused.  The async it sent with that
@@ -716,24 +787,33 @@ abandons the unfinished expression."
                   next))))
         input)))
 
+;; The thread that gdn-top-repl is running in, or #f if it is not
+;; running.
+(define *repl-thread* #f)
+
 (define (gdn-async-poll)
   "The GUI runs this asynchronously in the REPL thread, while a program
 is running or paused.  It handles queued requests, and stops or pauses
 the program if the operator asked for that.  If the operator's own
 expression is being evaluated, while the program is paused, Stop stops
-that instead."
-  ;; Asyncs are blocked while handling requests, so that further polls
-  ;; wait their turn instead of running inside this one.
-  (call-with-blocked-asyncs process-requests!)
-  (case (gdn-take-interrupt-request! *gdn-lisp*)
-    ((stop)
-     (cond
-      ((*in-eval*) (abort-to-prompt %eval-tag))
-      ((*in-run*) (abort-to-prompt %stop-tag))))
-    ((pause)
-     (when (and (*in-run*) (not (*paused*)))
-       (pause-here)))
-    (else #t)))
+that instead.
+
+In any other thread it does nothing.  It is exported, so a program can
+call it anywhere; and a Stop taken in another thread would be lost,
+since the program is not there to be stopped."
+  (when (eq? (current-thread) *repl-thread*)
+    ;; Asyncs are blocked while handling requests, so that further
+    ;; polls wait their turn instead of running inside this one.
+    (call-with-blocked-asyncs process-requests!)
+    (case (gdn-take-interrupt-request! *gdn-lisp*)
+      ((stop)
+       (cond
+        ((*in-eval*) (abort-to-prompt %eval-tag))
+        ((*in-run*) (abort-to-prompt %stop-tag))))
+      ((pause)
+       (when (and (*in-run*) (not (*paused*)))
+         (pause-here)))
+      (else #t))))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; STANDARD INPUT
@@ -800,7 +880,11 @@ deserves; the error is just reported."
   (and (*expression?*)
        (let ((frames (remove (lambda (frame)
                                (or (guile-internal-frame? frame)
-                                   (guidance-frame? frame)))
+                                   (guidance-frame? frame)
+                                   ;; A primitive, written in C: the
+                                   ;; one that raised the error, when
+                                   ;; it was given a wrong argument.
+                                   (not (frame-source frame))))
                              (gdn-error-frames %stack-tag))))
          (cond
           ((null? frames) #t)
@@ -1092,12 +1176,18 @@ take effect at once."
   (when (option 'fresh-auto-compile?)
     (set! %fresh-auto-compile #t))
   ;; As Guile's --use-srfi does, for the program and the operator.
+  ;; A number can be asked for that no SRFI has, or none that this
+  ;; Guile provides.
   (for-each (lambda (n)
-              (module-use! (resolve-module '(guile-user))
-                           (resolve-interface
-                            (list 'srfi
-                                  (string->symbol
-                                   (format #f "srfi-~a" n))))))
+              (catch #t
+                (lambda ()
+                  (module-use! (resolve-module '(guile-user))
+                               (resolve-interface
+                                (list 'srfi
+                                      (string->symbol
+                                       (format #f "srfi-~a" n))))))
+                (lambda _
+                  (say-error "guidance: there is no SRFI ~a to use~%" n))))
             (option 'srfis)))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
@@ -1160,7 +1250,7 @@ the program was; it has been unwound, so expressions are evaluated at \
 the top level.~%")
     (say "When ready, press the Stop button to return to the REPL.~%")
     (let loop ()
-      (print-error-on-exception refresh-views!)
+      (refresh-views!)
       (show-prompt "error>")
       (let* ((input (get-user-input))
              (action (car input))
@@ -1625,7 +1715,8 @@ line of its own that it reaches, if it reaches one."
                                (if (or (null? values)
                                        (equal? values (list *unspecified*)))
                                    ""
-                                   (format #f " with ~{~s~^, ~}" values)))))
+                                   (format #f " with ~{~a~^, ~}"
+                                           (map gdn-object->string values))))))
          (if (and caller (step-frame? caller internal?))
              ;; The returning frame is still on the stack.
              (pause caller
@@ -1670,7 +1761,7 @@ at one place."
        (gdn-update-backtrace! *gdn-backtrace-view* frames
                               (*pause-top-frame?*))))
     (let loop ()
-      (print-error-on-exception refresh-views!)
+      (refresh-views!)
       (show-prompt prompt)
       (let* ((input (get-user-input))
              (action (car input))
@@ -1757,10 +1848,16 @@ this one, like \"foo.scm:12\", or #f if it has no source file."
   "Like Guile's pk, for \"peek\": logs VALUES on Guidance's Peek page,
 with where it was called from, and returns the last of them."
   (gdn-add-peek! *gdn-application-window*
-                 (let ((location (caller-location)))
+                 ;; As ~s shows the list, but one of them may have
+                 ;; a printer that fails.
+                 (let ((location (caller-location))
+                       (text (string-append
+                              "("
+                              (string-join (map gdn-object->string values))
+                              ")")))
                    (if location
-                       (format #f "~a: ~s" location values)
-                       (format #f "~s" values))))
+                       (format #f "~a: ~a" location text)
+                       text)))
   (if (null? values)
       *unspecified*
       (car (last-pair values))))
@@ -1952,7 +2049,18 @@ out to be a note: until its newline, if it begins with \";;; \"."
   filter)
 
 (define (gdn-top-repl)
-  "Kick off the REPL for Guidance."
+  "Kick off the REPL for Guidance.  Returns its exit status.
+
+There is one REPL.  This is exported, so that C can call it, and so an
+expression can call it too, while it is running; that is an error."
+  (when *repl-thread*
+    (error "Guidance's REPL is already running"))
+  (dynamic-wind
+    (lambda () (set! *repl-thread* (current-thread)))
+    top-repl
+    (lambda () (set! *repl-thread* #f))))
+
+(define (top-repl)
   ;; Note that there is no signal handler here, because we handle
   ;; signals in the GTK main loop.
   (print-error-on-exception

@@ -51,7 +51,36 @@
             gdn-binding-readable?
             gdn-parse-command-line
             gdn-get-backtrace
+            gdn-object->string
             gdn-get-environment))
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+;; ARGUMENTS
+
+;; The procedures here that are called from outside, by C or by
+;; whoever is at the prompt, check what they are given, and fail as a
+;; primitive of Guile's does: before anything is done, and naming the
+;; procedure and the argument.
+
+(define (check-type ok? who position value)
+  "Raises a wrong-type-arg error for VALUE, argument number POSITION
+of the procedure named WHO, unless OK? is true."
+  (unless ok?
+    (scm-error 'wrong-type-arg who
+               "Wrong type argument in position ~A: ~S"
+               (list position value) (list value))))
+
+(define (check-range ok? who position value)
+  "Raises an out-of-range error for VALUE, argument number POSITION of
+the procedure named WHO, unless OK? is true."
+  (unless ok?
+    (scm-error 'out-of-range who
+               "Argument ~A out of range: ~S"
+               (list position value) (list value))))
+
+(define (list-of? pred x)
+  "True if X is a proper list whose elements all satisfy PRED."
+  (and (list? x) (every pred x)))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; COMMAND LINE
@@ -76,7 +105,8 @@
           (let ((datum (call-with-input-string value read)))
             (and (pair? datum) datum)))
         (lambda args #f))
-      (string->symbol value)))
+      (and (not (string-null? value))
+           (string->symbol value))))
 
 (define (gdn-parse-command-line args)
   "Parses Guidance's command-line arguments, ARGS, not including the
@@ -94,7 +124,10 @@ program name.  Returns an alist with these keys:
                   as (@ (my module) main), or #f
   arguments       the program's ARGs
   notes           a list of messages about options that are ignored
-  errors          a list of messages about bad arguments"
+  errors          a list of messages about bad arguments
+
+ARGS must be a list of strings."
+  (check-type (list-of? string? args) "gdn-parse-command-line" 1 args)
   (define load-path '())
   (define compiled-path '())
   (define load-files '())
@@ -109,6 +142,11 @@ program name.  Returns an alist with these keys:
   (define (error! fmt . args)
     (set! errors (cons (apply format #f fmt args) errors)))
   (define (finish script expression arguments)
+    ;; As when a shell is given '' for the program.
+    (when (and script (string-null? script))
+      (error! "the name of the program is empty")
+      (set! script #f)
+      (set! arguments '()))
     `((load-path . ,(reverse load-path))
       (compiled-path . ,(reverse compiled-path))
       (load-files . ,(reverse load-files))
@@ -590,12 +628,28 @@ RANGES in the procedure whose code begins at CODE."
 
 (define* (gdn-trap-at-line file user-line handler #:optional (current-frames '()))
   "Creates an enabled low-level trap that calls HANDLER with the frame
-whenever execution reaches USER-LINE (1-based) of FILE, an absolute
-path.
+whenever execution reaches USER-LINE (1-based) of FILE.
+
+FILE must be an absolute path, as `canonicalize-path' gives.  Compiled
+code records the file it came from, and a trap belongs to the code
+whose record is FILE: either the same string, or, for a library that
+is recorded relative to the load path, the file found there.  A
+relative path would be compared as it stands and match little or
+nothing, so the trap would be made and never fire.  It is refused,
+with a wrong-type-arg error, as is anything that is not a string.
+
+USER-LINE must be an exact integer of 1 or more, and HANDLER a
+procedure.
 
 CURRENT-FRAMES are the frames of a paused program.  Those already at
 the line will return into it when the program resumes; that is not
 reaching the line, so their first hit is ignored."
+  (define who "gdn-trap-at-line")
+  (check-type (and (string? file) (absolute-file-name? file)) who 1 file)
+  (check-type (exact-integer? user-line) who 2 user-line)
+  (check-range (>= user-line 1) who 2 user-line)
+  (check-type (procedure? handler) who 3 handler)
+  (check-type (list-of? frame? current-frames) who 4 current-frames)
   (define line (1- user-line))
   (define (enable current-frames)
     (let ((subtraps '())
@@ -662,6 +716,8 @@ reaching the line, so their first hit is ignored."
 symbol, as two values, or #f and #f if PROC is not the value of a
 binding with its own name.  MODULE is looked in first, then the other
 loaded modules."
+  (check-type (procedure? proc) "gdn-procedure-binding" 1 proc)
+  (check-type (module? module) "gdn-procedure-binding" 2 module)
   (let ((name (procedure-name proc)))
     (define (binding-in module)
       (let ((variable (module-variable module name)))
@@ -681,6 +737,8 @@ loaded modules."
 whenever the procedure that VARIABLE holds at the time is called.  As
 with Guile's own procedure traps, procedures that share their code,
 such as the closures made by one `lambda', are not told apart."
+  (check-type (variable? variable) "gdn-trap-at-binding" 1 variable)
+  (check-type (procedure? handler) "gdn-trap-at-binding" 2 handler)
   (define (apply-hook frame)
     (when (variable-bound? variable)
       (let ((proc (variable-ref variable)))
@@ -1137,6 +1195,8 @@ gdn-error-frames or gdn-frame-frames, or #f for an empty backtrace.
 TOP-FRAME? should be true if the first frame is the one executing, as
 when the program is paused by a trap.  Returns a vector of backtrace
 entries, as described above."
+  (check-type (or (not frames) (list-of? frame? frames))
+              "gdn-get-backtrace" 1 frames)
   (if (and frames (pair? frames))
       (let ((entries
              (list->vector
@@ -1157,6 +1217,18 @@ REPL: show it as such, rather than as (λ)."
                (zero? (vector-ref entry 4)))
       (vector-set! entry 0 "(top level)"))))
 
+;; What stands for a value that could not be written.
+(define %unprintable "#<a value that cannot be printed>")
+
+(define (gdn-object->string x)
+  "X as `write' shows it, in a string.  This does not fail.  A value
+can have a printer of its own, as a record type can be given one, and
+that printer can raise an error; the string then says so, in place of
+the value."
+  (catch #t
+    (lambda () (object->string x))
+    (lambda args %unprintable)))
+
 (define (object->extra-info x)
   (cond
    ;; ((procedure? x)
@@ -1166,7 +1238,7 @@ REPL: show it as such, rather than as (λ)."
    ;; ((and (variable? x) (not (variable-bound? x)))
    ;;  "undefined")
    ((fluid? x)
-    (object->string (or (false-if-exception (fluid-ref x)) "unbound")))
+    (gdn-object->string (or (false-if-exception (fluid-ref x)) "unbound")))
    (else
     "")))
 
@@ -1188,13 +1260,13 @@ for an argument that is not available, is a symbol, and stays _."
          ((pair? args)
           (newline)
           (display "  ")
-          (write (car args))
+          (display (gdn-object->string (car args)))
           (loop (cdr args)))
          ((null? args) #t)
          (else
           (newline)
           (display "  . ")
-          (write args))))
+          (display (gdn-object->string args)))))
       (display ")"))))
 
 ;; The number of local slots in a frame.  Guile does not export this,
@@ -1222,8 +1294,8 @@ variables that gdn-frame-variables returns."
     (vector
      (symbol->string (vector-ref variable 0))
      (vector-ref variable 1)
-     (object->string (vector-ref variable 2))
-     (object->string val)
+     (gdn-object->string (vector-ref variable 2))
+     (gdn-object->string val)
      (object->extra-info val))))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
@@ -1338,8 +1410,10 @@ variables that gdn-frame-variables returns."
                                                     (exact->inexact internal-time-units-per-second))))
      (vector "CPU System Time" (time-string (/ (tms:stime now-cpu)
                                                    (exact->inexact internal-time-units-per-second))))
-     (vector "CPU CU Time" (time-string (tms:cutime now-cpu)))
-     (vector "CPU CS Time" (time-string (tms:cstime now-cpu)))
+     (vector "CPU CU Time" (time-string (/ (tms:cutime now-cpu)
+                                               (exact->inexact internal-time-units-per-second))))
+     (vector "CPU CS Time" (time-string (/ (tms:cstime now-cpu)
+                                               (exact->inexact internal-time-units-per-second))))
      (vector "Guile Time Units Per Sec" (number->locale-string internal-time-units-per-second))
      (vector "Guile Real Time" (time-string (/ (get-internal-real-time) (exact->inexact internal-time-units-per-second))))
      (vector "Guile Run Time" (time-string (/ (get-internal-run-time)
