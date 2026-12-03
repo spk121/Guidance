@@ -17,6 +17,7 @@
  */
 
 #define _GNU_SOURCE
+#include "guidance-config.h"
 #include "guidance-lisp.h"
 #include "guidance-backtrace-view.h"
 #include "guidance-environment-view.h"
@@ -662,18 +663,42 @@ spawn_handler (G_GNUC_UNUSED void *data, SCM key, SCM args)
 }
 
 /* Opens the slave side of the pseudoterminal whose master is
- * MASTER_FD, with FLAGS, and makes it file descriptor TARGET_FD. */
-static void
-redirect_fd_to_pty (int master_fd, int flags, int target_fd)
+ * MASTER_FD, with FLAGS, and returns its descriptor.  It does not
+ * return if that cannot be done: Guidance cannot go on without its
+ * terminals.
+ *
+ * The REPL thread opens one too, for a program's error port, while the
+ * GTK thread may be at anything; so the name is found with ptsname_r,
+ * where there is one, which keeps it in the caller's memory.  ptsname
+ * keeps it in memory of its own, shared by all threads. */
+static int
+open_pty_slave (int master_fd, int flags)
 {
+  int fd;
+#ifdef HAVE_PTSNAME_R
+  char name[128];
+
+  if (ptsname_r (master_fd, name, sizeof name) != 0)
+    g_error ("Could not find the pseudoterminal for FD #%d", master_fd);
+#else
   const char *name = ptsname (master_fd);
-  int         fd;
 
   if (name == NULL)
     g_error ("Could not find the pseudoterminal for FD #%d", master_fd);
+#endif
   fd = open (name, flags | O_NOCTTY);
   if (fd < 0)
     g_error ("Could not open pseudoterminal %s", name);
+  return fd;
+}
+
+/* Makes the slave side of the pseudoterminal whose master is
+ * MASTER_FD, opened with FLAGS, file descriptor TARGET_FD. */
+static void
+redirect_fd_to_pty (int master_fd, int flags, int target_fd)
+{
+  int fd = open_pty_slave (master_fd, flags);
+
   if (dup2 (fd, target_fd) < 0)
     g_error ("Could not redirect FD #%d", target_fd);
   close (fd);
@@ -701,6 +726,10 @@ redirect_standard_fds (GdnLisp *self)
   fflush (stderr);
   out = original_out >= 0 ? fdopen (original_out, "w") : NULL;
   err = original_err >= 0 ? fdopen (original_err, "w") : NULL;
+  /* Only the GNU C library lets `stdout' and `stderr' be assigned to.
+   * Elsewhere they stay as they are, and Guidance's own messages go to
+   * the Terminal with the program's. */
+#ifdef __GLIBC__
   if (out != NULL)
     stdout = out;
   if (err != NULL)
@@ -708,6 +737,12 @@ redirect_standard_fds (GdnLisp *self)
       setvbuf (err, NULL, _IONBF, 0);
       stderr = err;
     }
+#else
+  if (out != NULL)
+    fclose (out);
+  if (err != NULL)
+    fclose (err);
+#endif
 
   redirect_fd_to_pty (self->output_fd, O_RDONLY, STDIN_FILENO);
   redirect_fd_to_pty (self->input_fd, O_WRONLY, STDOUT_FILENO);
@@ -744,16 +779,9 @@ set_port_utf8 (SCM port)
 static SCM
 port_from_unix_input_fd (int master_fd)
 {
-  char *name;
   int   slave_fd;
 
-  name = ptsname (master_fd);
-  if (name == NULL)
-    g_error ("Could not acquire slave pseudoterminal device for FD #%d",
-             master_fd);
-  slave_fd = open (name, O_WRONLY | O_NOCTTY);
-  if (slave_fd < 0)
-    g_error ("Could not open pseudoterminal %s", name);
+  slave_fd = open_pty_slave (master_fd, O_WRONLY);
   return set_port_utf8 (
       scm_fdopen (scm_from_int (slave_fd), scm_from_utf8_string ("w0")));
 }
@@ -808,7 +836,6 @@ marked_port_write (SCM port, SCM src, size_t start, size_t count)
 static SCM
 marked_port_from_unix_input_fd (int master_fd)
 {
-  char *name;
   int   slave_fd;
   SCM   port;
 
@@ -816,13 +843,7 @@ marked_port_from_unix_input_fd (int master_fd)
     marked_port_type =
         scm_make_port_type ("gdn-error-port", NULL, marked_port_write);
 
-  name = ptsname (master_fd);
-  if (name == NULL)
-    g_error ("Could not acquire slave pseudoterminal device for FD #%d",
-             master_fd);
-  slave_fd = open (name, O_WRONLY | O_NOCTTY);
-  if (slave_fd < 0)
-    g_error ("Could not open pseudoterminal %s", name);
+  slave_fd = open_pty_slave (master_fd, O_WRONLY);
   port = scm_c_make_port (marked_port_type, SCM_WRTNG, (scm_t_bits) slave_fd);
   scm_setvbuf (port, scm_from_utf8_symbol ("none"), SCM_UNDEFINED);
   return set_port_utf8 (port);
@@ -834,16 +855,9 @@ marked_port_from_unix_input_fd (int master_fd)
 static SCM
 port_from_unix_output_fd (int master_fd)
 {
-  char *name;
   int   slave_fd;
 
-  name = ptsname (master_fd);
-  if (name == NULL)
-    g_error ("Could not acquire slave pseudoterminal device for FD #%d",
-             master_fd);
-  slave_fd = open (name, O_RDONLY | O_NOCTTY);
-  if (slave_fd < 0)
-    g_error ("Could not open pseudoterminal %s", name);
+  slave_fd = open_pty_slave (master_fd, O_RDONLY);
 
   /* The pseudoterminal stays in canonical mode, which gives the program
    * a line at a time, and end-of-file for Ctrl+D (see the terminal
