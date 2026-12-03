@@ -100,6 +100,9 @@ struct _GdnApplicationWindow
 
   GtkImage *sweep_image;
   GtkImage *gc_image;
+  /* The timers that hide them again, or 0. */
+  guint     sweep_timeout;
+  guint     gc_timeout;
 
   /* Guile */
   GdnLisp *lisp;
@@ -222,10 +225,41 @@ static void handle_process_stop (GSimpleAction *simple,
 // INITIALIZATION
 ////////////////////////////////////////////////////////////////
 
+/* The window is closing.  The REPL thread is still running, and may
+ * be for a moment yet: from here on what it asks of the window is
+ * dropped, and nothing that would come back to the window later is
+ * left behind. */
+static void
+gdn_application_window_dispose (GObject *object)
+{
+  GdnApplicationWindow *self = GDN_APPLICATION_WINDOW (object);
+
+  xgtk_set_closed ();
+  g_clear_handle_id (&self->gc_timeout, g_source_remove);
+  g_clear_handle_id (&self->sweep_timeout, g_source_remove);
+  if (self->lisp != NULL)
+    g_signal_handlers_disconnect_by_data (self->lisp, self);
+  gtk_widget_dispose_template (GTK_WIDGET (self),
+                               GDN_TYPE_APPLICATION_WINDOW);
+  G_OBJECT_CLASS (gdn_application_window_parent_class)->dispose (object);
+}
+
+static void
+gdn_application_window_finalize (GObject *object)
+{
+  GdnApplicationWindow *self = GDN_APPLICATION_WINDOW (object);
+
+  g_clear_object (&self->lisp);
+  G_OBJECT_CLASS (gdn_application_window_parent_class)->finalize (object);
+}
+
 static void
 gdn_application_window_class_init (GdnApplicationWindowClass *klass)
 {
   GtkWidgetClass *widget_class = GTK_WIDGET_CLASS (klass);
+
+  G_OBJECT_CLASS (klass)->dispose = gdn_application_window_dispose;
+  G_OBJECT_CLASS (klass)->finalize = gdn_application_window_finalize;
 
   gtk_widget_class_set_template_from_resource (
       widget_class, "/com/lonelycactus/Guidance/gtk/guidance-window.ui");
@@ -411,6 +445,7 @@ clear_gc (gpointer user_data)
 
   GdnApplicationWindow *self = user_data;
 
+  self->gc_timeout = 0;
   gtk_widget_set_visible (GTK_WIDGET (self->gc_image), FALSE);
   return G_SOURCE_REMOVE;
 }
@@ -423,9 +458,12 @@ handle_after_gc (GdnLisp *lisp, gpointer user_data)
 
   GdnApplicationWindow *self = user_data;
 
-  /* When called, we reveal the sweep image for a second. */
+  /* The image shows for two seconds after the latest collection: a
+   * timer left from an earlier one would hide it too soon.  The timer
+   * is removed when the window is disposed of. */
   gtk_widget_set_visible (GTK_WIDGET (self->gc_image), TRUE);
-  g_timeout_add (2000, clear_gc, self);
+  g_clear_handle_id (&self->gc_timeout, g_source_remove);
+  self->gc_timeout = g_timeout_add (2000, clear_gc, self);
 }
 
 static gboolean
@@ -434,6 +472,8 @@ clear_sweep (gpointer user_data)
   g_assert_cmpstr (G_OBJECT_TYPE_NAME (user_data), ==, "GdnApplicationWindow");
 
   GdnApplicationWindow *self = user_data;
+
+  self->sweep_timeout = 0;
   gtk_widget_set_visible (GTK_WIDGET (self->sweep_image), FALSE);
   return G_SOURCE_REMOVE;
 }
@@ -446,9 +486,9 @@ handle_after_sweep (GdnLisp *lisp, gpointer user_data)
 
   GdnApplicationWindow *self = user_data;
 
-  /* When called, we reveal the sweep image for a second. */
   gtk_widget_set_visible (GTK_WIDGET (self->sweep_image), TRUE);
-  g_timeout_add (2000, clear_sweep, self);
+  g_clear_handle_id (&self->sweep_timeout, g_source_remove);
+  self->sweep_timeout = g_timeout_add (2000, clear_sweep, self);
 }
 
 static void
@@ -931,7 +971,8 @@ static SCM
 gdn_application_window_to_scm (GdnApplicationWindow *self)
 {
   g_assert_cmpuint (G_OBJECT_TYPE (self), ==, GDN_TYPE_APPLICATION_WINDOW);
-  return scm_make_foreign_object_1 (scm_application_window_type, self);
+  /* A reference that is never given up; see guidance-xgtk.h. */
+  return scm_make_foreign_object_1 (scm_application_window_type, g_object_ref (self));
 }
 
 typedef struct
@@ -1003,8 +1044,8 @@ scm_set_input_mode_x (SCM s_appwin, SCM s_mode)
   /* Ahead of the terminal's output and of key presses: once the
    * operator can see that the program has paused, the actions for
    * that are already enabled. */
-  g_idle_add_full (G_PRIORITY_HIGH, apply_input_mode, change,
-                   input_mode_change_free);
+  xgtk_invoke_on_main_full (G_PRIORITY_HIGH, apply_input_mode, change,
+                            input_mode_change_free);
   return SCM_UNSPECIFIED;
 }
 

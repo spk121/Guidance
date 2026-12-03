@@ -151,10 +151,33 @@ static void     backtrace_update_free (gpointer user_data);
 // INITIALIZATION
 ////////////////////////////////////////////////////////////////
 
+/* The lists are kept until the object is finalized, not let go of
+ * here: the REPL thread reads them, to hand them new rows, and may do
+ * so after the window has closed. */
+static void
+gdn_backtrace_view_dispose (GObject *object)
+{
+  gtk_widget_dispose_template (GTK_WIDGET (object), GDN_TYPE_BACKTRACE_VIEW);
+  G_OBJECT_CLASS (gdn_backtrace_view_parent_class)->dispose (object);
+}
+
+static void
+gdn_backtrace_view_finalize (GObject *object)
+{
+  GdnBacktraceView *self = GDN_BACKTRACE_VIEW (object);
+
+  g_clear_object (&self->frames);
+  g_clear_object (&self->bindings);
+  G_OBJECT_CLASS (gdn_backtrace_view_parent_class)->finalize (object);
+}
+
 static void
 gdn_backtrace_view_class_init (GdnBacktraceViewClass *klass)
 {
   GtkWidgetClass *widget_class = GTK_WIDGET_CLASS (klass);
+
+  G_OBJECT_CLASS (klass)->dispose = gdn_backtrace_view_dispose;
+  G_OBJECT_CLASS (klass)->finalize = gdn_backtrace_view_finalize;
   gtk_widget_class_set_template_from_resource (
       widget_class, "/com/lonelycactus/Guidance/gtk/backtrace-view.ui");
 
@@ -699,7 +722,8 @@ SCM
 gdn_backtrace_view_to_scm (GdnBacktraceView *self)
 {
   g_assert_cmpuint (G_OBJECT_TYPE (self), ==, GDN_TYPE_BACKTRACE_VIEW);
-  return scm_make_foreign_object_1 (scm_backtrace_view_type, self);
+  /* A reference that is never given up; see guidance-xgtk.h. */
+  return scm_make_foreign_object_1 (scm_backtrace_view_type, g_object_ref (self));
 }
 
 static SCM

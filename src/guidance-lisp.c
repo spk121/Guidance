@@ -27,6 +27,7 @@
 #include "guidance-thread-view.h"
 #include "guidance-trap-info.h"
 #include "guidance-trap-view.h"
+#include "guidance-xgtk.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <string.h>
@@ -512,8 +513,8 @@ after_gc_handler (G_GNUC_UNUSED void *hook_data,
                   void *              fn_data,
                   G_GNUC_UNUSED void *data)
 {
-  g_idle_add_full (G_PRIORITY_DEFAULT_IDLE, emit_after_gc,
-                   g_object_ref (fn_data), g_object_unref);
+  xgtk_invoke_on_main (emit_after_gc, g_object_ref (fn_data),
+                       g_object_unref);
   return NULL;
 }
 
@@ -526,8 +527,8 @@ after_sweep_handler (G_GNUC_UNUSED void *hook_data,
                      void *              fn_data,
                      G_GNUC_UNUSED void *data)
 {
-  g_idle_add_full (G_PRIORITY_DEFAULT_IDLE, emit_after_sweep,
-                   g_object_ref (fn_data), g_object_unref);
+  xgtk_invoke_on_main (emit_after_sweep, g_object_ref (fn_data),
+                       g_object_unref);
   return NULL;
 }
 
@@ -920,7 +921,8 @@ response_data_to_scm (GdnLispUserInput *input)
 SCM
 gdn_lisp_to_scm (GdnLisp *self)
 {
-  return scm_make_foreign_object_1 (scm_lisp_type, self);
+  /* A reference that is never given up; see guidance-xgtk.h. */
+  return scm_make_foreign_object_1 (scm_lisp_type, g_object_ref (self));
 }
 
 static void *

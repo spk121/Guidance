@@ -28,6 +28,24 @@ G_BEGIN_DECLS
 void xgtk_invoke_on_main (GSourceFunc func, gpointer data,
                           GDestroyNotify notify);
 
+/* The same, at PRIORITY, one of GLib's priorities for sources. */
+void xgtk_invoke_on_main_full (int priority, GSourceFunc func, gpointer data,
+                               GDestroyNotify notify);
+
+/* The objects that Scheme is given handles to (the window, its views,
+ * the interpreter) are each given with a reference that is never
+ * dropped: the REPL thread may call with a handle at any time until
+ * the process ends, also after the window has closed, and the object
+ * must still be there.  So those objects are disposed of, when the
+ * window closes, but never finalized.
+ *
+ * Says that the window is gone.  From then on, what was or is handed to
+ * xgtk_invoke_on_main is not run, only freed: the REPL thread goes on
+ * for a moment after the window has closed, and what it asks of the
+ * window then would be done to widgets that no longer exist.  GTK
+ * thread only. */
+void xgtk_set_closed (void);
+
 /* Replaces the entire contents of STORE with the objects in ITEMS, on
  * the GTK main thread.  Takes ownership of ITEMS, which should own
  * its elements (e.g. created with g_ptr_array_new_with_free_func

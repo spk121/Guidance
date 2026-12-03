@@ -111,10 +111,44 @@ enum
 
 static unsigned signals[N_SIGNALS];
 
+/* The sources that would call back with this widget are removed, so
+ * that none runs once its text view and entry are gone. */
+static void
+gdn_terminal_view_dispose (GObject *object)
+{
+  GdnTerminalView *self = GDN_TERMINAL_VIEW (object);
+
+  g_clear_handle_id (&self->input_source, g_source_remove);
+  g_clear_handle_id (&self->prompt_source, g_source_remove);
+  g_clear_handle_id (&self->output_source, g_source_remove);
+  g_clear_handle_id (&self->scroll_source, g_source_remove);
+  gtk_widget_dispose_template (GTK_WIDGET (self), GDN_TYPE_TERMINAL_VIEW);
+  G_OBJECT_CLASS (gdn_terminal_view_parent_class)->dispose (object);
+}
+
+static void
+gdn_terminal_view_finalize (GObject *object)
+{
+  GdnTerminalView *self = GDN_TERMINAL_VIEW (object);
+
+  g_list_free_full (self->history, g_free);
+  g_free (self->history_draft);
+  g_clear_object (&self->history_menu);
+  g_byte_array_unref (self->output_pending);
+  g_byte_array_unref (self->input_pending);
+  g_byte_array_unref (self->prompt_pending);
+  g_string_free (self->escape_partial, TRUE);
+  g_string_free (self->prompt_partial, TRUE);
+  G_OBJECT_CLASS (gdn_terminal_view_parent_class)->finalize (object);
+}
+
 static void
 gdn_terminal_view_class_init (GdnTerminalViewClass *klass)
 {
   GtkWidgetClass *widget_class = GTK_WIDGET_CLASS (klass);
+
+  G_OBJECT_CLASS (klass)->dispose = gdn_terminal_view_dispose;
+  G_OBJECT_CLASS (klass)->finalize = gdn_terminal_view_finalize;
 
   gtk_widget_class_set_template_from_resource (
       widget_class, "/com/lonelycactus/Guidance/gtk/terminal-view.ui");

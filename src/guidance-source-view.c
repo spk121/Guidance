@@ -85,6 +85,7 @@ static void     gutter_update_width (GdnSourceView *self);
 static void     queue_gutter_draw (GdnSourceView *self);
 static void     toggle_breakpoint_at_line (GdnSourceView *self, int line);
 static void     gdn_source_view_dispose (GObject *object);
+static void     gdn_source_view_finalize (GObject *object);
 
 ////////////////////////////////////////////////////////////////
 // INITIALIZATION
@@ -95,6 +96,7 @@ gdn_source_view_class_init (GdnSourceViewClass *klass)
 {
   GtkWidgetClass *widget_class = GTK_WIDGET_CLASS (klass);
   G_OBJECT_CLASS (klass)->dispose = gdn_source_view_dispose;
+  G_OBJECT_CLASS (klass)->finalize = gdn_source_view_finalize;
   gtk_widget_class_set_template_from_resource (
       widget_class, "/com/lonelycactus/Guidance/gtk/source-view.ui");
 
@@ -132,12 +134,29 @@ adjustment_changed (G_GNUC_UNUSED GtkAdjustment *adjustment,
   queue_gutter_draw (GDN_SOURCE_VIEW (user_data));
 }
 
+/* The breakpoints are kept until the object is finalized.  They were
+ * freed here, and then looked through by what draws the gutter and by
+ * a new list arriving from the REPL thread. */
 static void
 gdn_source_view_dispose (GObject *object)
 {
   GdnSourceView *self = GDN_SOURCE_VIEW (object);
-  g_clear_pointer (&self->breakpoints, g_ptr_array_unref);
+
+  /* The gutter belongs to the text view, and goes with it. */
+  self->gutter = NULL;
+  gtk_widget_dispose_template (GTK_WIDGET (self), GDN_TYPE_SOURCE_VIEW);
   G_OBJECT_CLASS (gdn_source_view_parent_class)->dispose (object);
+}
+
+static void
+gdn_source_view_finalize (GObject *object)
+{
+  GdnSourceView *self = GDN_SOURCE_VIEW (object);
+
+  g_clear_pointer (&self->breakpoints, g_ptr_array_unref);
+  g_free (self->rel_path);
+  g_free (self->abs_path);
+  G_OBJECT_CLASS (gdn_source_view_parent_class)->finalize (object);
 }
 
 static void
@@ -426,8 +445,7 @@ gdn_source_view_show_location (GdnSourceView *self,
 
   queue_gutter_draw (self);
   /* Scroll once the new text has been laid out. */
-  g_idle_add_full (G_PRIORITY_DEFAULT_IDLE, scroll_onscreen, g_object_ref (self),
-                   g_object_unref);
+  xgtk_invoke_on_main (scroll_onscreen, g_object_ref (self), g_object_unref);
   return TRUE;
 }
 
@@ -653,7 +671,8 @@ SCM
 gdn_source_view_to_scm (GdnSourceView *self)
 {
   g_assert_cmpuint (G_OBJECT_TYPE (self), ==, GDN_TYPE_SOURCE_VIEW);
-  return scm_make_foreign_object_1 (scm_source_view_type, self);
+  /* A reference that is never given up; see guidance-xgtk.h. */
+  return scm_make_foreign_object_1 (scm_source_view_type, g_object_ref (self));
 }
 
 typedef struct

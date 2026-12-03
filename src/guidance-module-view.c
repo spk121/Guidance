@@ -59,13 +59,24 @@ static void        entry_unbind (GtkSignalListItemFactory *factory,
 // INITIALIZATION
 ////////////////////////////////////////////////////////////////
 
+/* The lists are kept until the object is finalized, not let go of
+ * here: the REPL thread reads them, to hand them new rows, and may do
+ * so after the window has closed. */
 static void
 gdn_module_view_dispose (GObject *object)
 {
+  gtk_widget_dispose_template (GTK_WIDGET (object), GDN_TYPE_MODULE_VIEW);
+  G_OBJECT_CLASS (gdn_module_view_parent_class)->dispose (object);
+}
+
+static void
+gdn_module_view_finalize (GObject *object)
+{
   GdnModuleView *self = GDN_MODULE_VIEW (object);
+
   g_clear_object (&self->model);
   g_clear_object (&self->store);
-  G_OBJECT_CLASS (gdn_module_view_parent_class)->dispose (object);
+  G_OBJECT_CLASS (gdn_module_view_parent_class)->finalize (object);
 }
 
 static void
@@ -73,6 +84,7 @@ gdn_module_view_class_init (GdnModuleViewClass *klass)
 {
   GtkWidgetClass *widget_class = GTK_WIDGET_CLASS (klass);
   G_OBJECT_CLASS (klass)->dispose = gdn_module_view_dispose;
+  G_OBJECT_CLASS (klass)->finalize = gdn_module_view_finalize;
 
   gtk_widget_class_set_template_from_resource (
       widget_class, "/com/lonelycactus/Guidance/gtk/module-view.ui");
@@ -277,7 +289,8 @@ SCM
 gdn_module_view_to_scm (GdnModuleView *self)
 {
   g_assert (GDN_IS_MODULE_VIEW (self));
-  return scm_make_foreign_object_1 (scm_module_view_type, self);
+  /* A reference that is never given up; see guidance-xgtk.h. */
+  return scm_make_foreign_object_1 (scm_module_view_type, g_object_ref (self));
 }
 
 static char *
