@@ -1,6 +1,6 @@
 ;;; (gdn repl)
 
-;; Copyright (C) 2021  Michael L. Gran
+;; Copyright 2021, 2026 Michael L. Gran <spk121@yahoo.com>
 
 ;;; This library is free software; you can redistribute it and/or
 ;;; modify it under the terms of the GNU General Public License as
