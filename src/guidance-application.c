@@ -19,6 +19,8 @@
 #include "guidance-application.h"
 #include "guidance-application-window.h"
 #include "guidance-config.h"
+#include <glib-unix.h>
+#include <signal.h>
 
 struct _GdnApplication
 {
@@ -66,12 +68,9 @@ set_accels (GdnApplication *app)
 /* Quit ends Guidance, and the program it is running, as closing the
  * window does. */
 static void
-handle_quit (G_GNUC_UNUSED GSimpleAction *action,
-             G_GNUC_UNUSED GVariant *     parameter,
-             gpointer                     user_data)
+quit (GtkApplication *app)
 {
-  GtkApplication *app = GTK_APPLICATION (user_data);
-  GList *         windows = g_list_copy (gtk_application_get_windows (app));
+  GList *windows = g_list_copy (gtk_application_get_windows (app));
 
   /* The window is destroyed first, as it is when it is closed, so that
    * it is disposed of either way: its timers and watchers removed, and
@@ -81,6 +80,25 @@ handle_quit (G_GNUC_UNUSED GSimpleAction *action,
     gtk_window_destroy (GTK_WINDOW (window->data));
   g_list_free (windows);
   g_application_quit (G_APPLICATION (app));
+}
+
+static void
+handle_quit (G_GNUC_UNUSED GSimpleAction *action,
+             G_GNUC_UNUSED GVariant *     parameter,
+             gpointer                     user_data)
+{
+  quit (GTK_APPLICATION (user_data));
+}
+
+/* An interrupt (Ctrl+C in the terminal that Guidance was started
+ * from) or a request to terminate quits as the Quit action does.
+ * GLib calls this from the main loop, not from the signal's handler,
+ * so it may do anything. */
+static gboolean
+handle_unix_signal (gpointer user_data)
+{
+  quit (GTK_APPLICATION (user_data));
+  return G_SOURCE_CONTINUE;
 }
 
 /* The app's "activate" signal handler */
@@ -131,6 +149,9 @@ gdn_application_new (void)
   g_signal_connect (quit, "activate", G_CALLBACK (handle_quit), app);
   g_action_map_add_action (G_ACTION_MAP (app), G_ACTION (quit));
   g_object_unref (quit);
+
+  g_unix_signal_add (SIGINT, handle_unix_signal, app);
+  g_unix_signal_add (SIGTERM, handle_unix_signal, app);
 
   return app;
 }

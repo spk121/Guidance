@@ -2268,12 +2268,19 @@ the mode again after; the shortcuts window goes with its parent; and
 `main` puts `XDG_CACHE_HOME` back before anything else runs.  Seen:
 Quit while a program loops ends Guidance in about 140 ms, status 0.
 
-- [ ] **An interrupt from the terminal does nothing.**  Seen:
+- [x] **An interrupt from the terminal does nothing.**  Seen:
       `kill -INT`, at the prompt and while a program loops, leaves
       Guidance running and the program too, with nothing said.
       `kill -TERM` ends it at once, status 143, with nothing taken
       down.  Nothing in Guidance handles signals.  Both should quit
       as the Quit action does.
+
+      Fixed: both are taken in the main loop, with
+      `g_unix_signal_add`, and quit as the Quit action does.  Seen:
+      either signal, at the prompt or while a program loops, ends
+      Guidance in about 110 ms with status 0.  A program that
+      installs a handler of its own for either takes it over, which
+      is its right.
 - [ ] **The application is an empty class, set up from outside.**
       `activate` and `command-line` are connected as signals where
       the class's own `startup` and `activate` would do; the keys
