@@ -46,10 +46,88 @@ gdn_module_info_finalize (GObject *object)
   G_OBJECT_CLASS (gdn_module_info_parent_class)->finalize (object);
 }
 
+/* What the cells of the Modules page are bound to, in module-view.ui.
+ * All are read from what the row was made with, which does not
+ * change:
+ *
+ *   "name"             what the row shows                      string
+ *   "has-file"         whether its source file is known        boolean
+ *   "trappable"        whether a trap can be set on it         boolean
+ *   "location-target"  the target of module.show-source: the   GVariant
+ *                      file, "" if there is none, and the line   (si)
+ *   "trap-target"      the target of module.trap: the module's GVariant
+ *                      name and the procedure's                  (ss)
+ */
+enum
+{
+  PROP_0,
+  PROP_NAME,
+  PROP_HAS_FILE,
+  PROP_TRAPPABLE,
+  PROP_LOCATION_TARGET,
+  PROP_TRAP_TARGET,
+  N_PROPS
+};
+
+static GParamSpec *properties[N_PROPS];
+
+static void
+gdn_module_info_get_property (GObject *   object,
+                              guint       property_id,
+                              GValue *    value,
+                              GParamSpec *pspec)
+{
+  GdnModuleInfo *self = GDN_MODULE_INFO (object);
+
+  switch (property_id)
+    {
+    case PROP_NAME:
+      g_value_set_string (value, self->name);
+      break;
+    case PROP_HAS_FILE:
+      g_value_set_boolean (value, self->file != NULL);
+      break;
+    case PROP_TRAPPABLE:
+      g_value_set_boolean (value, self->trappable);
+      break;
+    case PROP_LOCATION_TARGET:
+      /* Always a target of the action's type: a button with none is
+       * warned about, though the one for a row without a file is not
+       * shown. */
+      g_value_set_variant (value,
+                           g_variant_new ("(si)",
+                                          self->file != NULL ? self->file : "",
+                                          MAX (self->line, 1)));
+      break;
+    case PROP_TRAP_TARGET:
+      g_value_set_variant (value,
+                           g_variant_new ("(ss)", self->module_name,
+                                          self->name));
+      break;
+    default:
+      G_OBJECT_WARN_INVALID_PROPERTY_ID (object, property_id, pspec);
+    }
+}
+
 static void
 gdn_module_info_class_init (GdnModuleInfoClass *klass)
 {
-  G_OBJECT_CLASS (klass)->finalize = gdn_module_info_finalize;
+  GObjectClass *object_class = G_OBJECT_CLASS (klass);
+  GParamFlags   flags = G_PARAM_READABLE | G_PARAM_STATIC_STRINGS;
+
+  object_class->finalize = gdn_module_info_finalize;
+  object_class->get_property = gdn_module_info_get_property;
+
+  properties[PROP_NAME] = g_param_spec_string ("name", NULL, NULL, NULL, flags);
+  properties[PROP_HAS_FILE] =
+      g_param_spec_boolean ("has-file", NULL, NULL, FALSE, flags);
+  properties[PROP_TRAPPABLE] =
+      g_param_spec_boolean ("trappable", NULL, NULL, FALSE, flags);
+  properties[PROP_LOCATION_TARGET] = g_param_spec_variant (
+      "location-target", NULL, NULL, G_VARIANT_TYPE ("(si)"), NULL, flags);
+  properties[PROP_TRAP_TARGET] = g_param_spec_variant (
+      "trap-target", NULL, NULL, G_VARIANT_TYPE ("(ss)"), NULL, flags);
+  g_object_class_install_properties (object_class, N_PROPS, properties);
 }
 
 static void
@@ -97,18 +175,6 @@ gdn_module_info_is_module (GdnModuleInfo *info)
   return info->is_module;
 }
 
-gboolean
-gdn_module_info_is_procedure (GdnModuleInfo *info)
-{
-  return !info->is_module;
-}
-
-const char *
-gdn_module_info_get_name (GdnModuleInfo *info)
-{
-  return info->name;
-}
-
 const char *
 gdn_module_info_get_module_name (GdnModuleInfo *info)
 {
@@ -121,18 +187,6 @@ gdn_module_info_get_file (GdnModuleInfo *info)
   return info->file;
 }
 
-int
-gdn_module_info_get_line (GdnModuleInfo *info)
-{
-  return info->line;
-}
-
-gboolean
-gdn_module_info_get_trappable (GdnModuleInfo *info)
-{
-  return info->trappable;
-}
-
 GListStore *
 gdn_module_info_get_children (GdnModuleInfo *info)
 {
@@ -140,10 +194,4 @@ gdn_module_info_get_children (GdnModuleInfo *info)
   if (info->children == NULL)
     info->children = g_list_store_new (GDN_MODULE_INFO_TYPE);
   return info->children;
-}
-
-gboolean
-gdn_module_info_has_children (GdnModuleInfo *info)
-{
-  return info->children != NULL;
 }

@@ -1,14 +1,111 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The Modules page: the loaded modules, each of which opens to show its
+  procedures.
+
+  It is a tree, like the Environment page, so its model is made in
+  guidance-module-view.c and a row's item is reached through its
+  GtkTreeListRow.  A row has a name and two buttons.  Each button names
+  an action of the page and binds the action's target to a property of
+  the row; it is shown only where it applies, which is another property.
+
+  The procedures of a module are asked for when its row is opened.
+  Nothing says that a row has been opened but the row itself, so the
+  expander tells the page each time it is given a row
+  (module_row_bound), and the page listens to that row.
+-->
 <interface>
   <requires lib="gtk" version="4.22"/>
   <template class="GdnModuleView" parent="GtkBox">
     <child>
-      <object class="GtkScrolledWindow" id="scrolled_window">
+      <object class="GtkScrolledWindow">
         <property name="hexpand">True</property>
         <property name="vexpand">True</property>
         <child>
           <object class="GtkListView" id="list_view">
-            <property name="single-click-activate">True</property>
+            <property name="factory">
+              <object class="GtkBuilderListItemFactory">
+                <property name="bytes"><![CDATA[
+<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <template class="GtkListItem">
+    <property name="child">
+      <object class="GtkTreeExpander">
+        <binding name="list-row">
+          <lookup name="item">GtkListItem</lookup>
+        </binding>
+        <signal name="notify::list-row" handler="module_row_bound"/>
+        <property name="child">
+          <object class="GtkBox">
+            <property name="spacing">6</property>
+            <child>
+              <object class="GtkLabel">
+                <property name="xalign">0</property>
+                <property name="ellipsize">end</property>
+                <property name="hexpand">True</property>
+                <property name="width-request">200</property>
+                <binding name="label">
+                  <lookup name="name" type="GdnModuleInfo">
+                    <lookup name="item" type="GtkTreeListRow">
+                      <lookup name="item">GtkListItem</lookup>
+                    </lookup>
+                  </lookup>
+                </binding>
+              </object>
+            </child>
+            <child>
+              <object class="GtkButton">
+                <property name="icon-name">document-open</property>
+                <property name="has-frame">False</property>
+                <property name="tooltip-text">Show the source</property>
+                <property name="action-name">module.show-source</property>
+                <binding name="action-target">
+                  <lookup name="location-target" type="GdnModuleInfo">
+                    <lookup name="item" type="GtkTreeListRow">
+                      <lookup name="item">GtkListItem</lookup>
+                    </lookup>
+                  </lookup>
+                </binding>
+                <binding name="visible">
+                  <lookup name="has-file" type="GdnModuleInfo">
+                    <lookup name="item" type="GtkTreeListRow">
+                      <lookup name="item">GtkListItem</lookup>
+                    </lookup>
+                  </lookup>
+                </binding>
+              </object>
+            </child>
+            <child>
+              <object class="GtkButton">
+                <property name="icon-name">media-record</property>
+                <property name="has-frame">False</property>
+                <property name="tooltip-text">Pause when this is called</property>
+                <property name="action-name">module.trap</property>
+                <binding name="action-target">
+                  <lookup name="trap-target" type="GdnModuleInfo">
+                    <lookup name="item" type="GtkTreeListRow">
+                      <lookup name="item">GtkListItem</lookup>
+                    </lookup>
+                  </lookup>
+                </binding>
+                <binding name="visible">
+                  <lookup name="trappable" type="GdnModuleInfo">
+                    <lookup name="item" type="GtkTreeListRow">
+                      <lookup name="item">GtkListItem</lookup>
+                    </lookup>
+                  </lookup>
+                </binding>
+              </object>
+            </child>
+          </object>
+        </property>
+      </object>
+    </property>
+  </template>
+</interface>
+                ]]></property>
+              </object>
+            </property>
           </object>
         </child>
       </object>
