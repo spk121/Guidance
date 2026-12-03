@@ -73,7 +73,7 @@
     <property name="child">
       <object class="GtkLabel">
         <binding name="label">
-          <lookup name="index-text" type="GdnTrapInfo">
+          <lookup name="index" type="GdnTrapInfo">
             <lookup name="item">GtkColumnViewCell</lookup>
           </lookup>
         </binding>

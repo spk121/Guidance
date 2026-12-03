@@ -2161,10 +2161,12 @@ What the second, Traps, added:
   (`trap-active-cell.ui`), and the page makes its factory in `init`
   with a `GtkBuilderCScope` to which the handler has been added.
   Cells without handlers stay in the page's file.
-- A label cannot be bound to a number.  The row object has a second
-  property that is the index as text.  Such derived, read-only
-  properties are the place for anything a cell would otherwise have
-  to compute.
+- A label can be bound to a number: GTK turns the value into text.
+  The page was first written with a second property, the index as
+  text, on the belief that it could not, which was not tried until
+  later.  That property is gone.  A derived, read-only property is
+  still the place for what a cell would otherwise have to compute,
+  as the action's target is; but try the plain binding first.
 - A switch bound to the row is set whenever the row is bound, which
   looks to its handler like the operator moving it.  The handler
   tells the two apart as before, by whether the switch now differs

@@ -29,7 +29,6 @@ G_BEGIN_DECLS
  * trap-view.ui binds its cells to:
  *
  *   "index"       the trap's number                       int
- *   "index-text"  the same, as text for a label            string
  *   "name"        Guile's name for it                     string
  *   "enabled"     whether it is switched on               boolean
  *   "target"      the index, as the target of an action   GVariant

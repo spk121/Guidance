@@ -34,7 +34,6 @@ enum
 {
   PROP_0,
   PROP_INDEX,
-  PROP_INDEX_TEXT,
   PROP_NAME,
   PROP_ENABLED,
   PROP_TARGET,
@@ -57,9 +56,6 @@ gdn_trap_info_get_property (GObject *   object,
     {
     case PROP_INDEX:
       g_value_set_int (value, self->index);
-      break;
-    case PROP_INDEX_TEXT:
-      g_value_take_string (value, g_strdup_printf ("%d", self->index));
       break;
     case PROP_NAME:
       g_value_set_string (value, self->name);
@@ -123,8 +119,6 @@ gdn_trap_info_class_init (GdnTrapInfoClass *klass)
 
   properties[PROP_INDEX] =
       g_param_spec_int ("index", NULL, NULL, 0, G_MAXINT, 0, set_once);
-  properties[PROP_INDEX_TEXT] =
-      g_param_spec_string ("index-text", NULL, NULL, NULL, derived);
   properties[PROP_NAME] =
       g_param_spec_string ("name", NULL, NULL, NULL, set_once);
   properties[PROP_ENABLED] =
