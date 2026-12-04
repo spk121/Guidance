@@ -99,7 +99,10 @@ would.  The program sees its own command line, so `(command-line)`
 returns `("FILE" "ARG" ...)`.  Without a FILE, Guidance is a REPL.
 
 The menu's Open Program (Ctrl+O) chooses a program in place of FILE,
-without arguments.  The options, such as `-L`, stay in effect.  The
+without arguments.  The options, such as `-L`, stay in effect.  If it
+is another file than the program before, that program's breakpoints
+are deleted and its stack is taken off the Backtrace page; choosing
+the same file again keeps them.  The
 menu also has the keyboard shortcuts (Ctrl+?), About, and Quit
 (Ctrl+Q).
 

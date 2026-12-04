@@ -1,6 +1,18 @@
 Guidance NEWS
 =============
 
+0.2.2 (expected 2026-12-18), an alpha release
+---------------------------------------------
+
+Not yet released.  What is here is on the master branch.
+
+* Opening another program.  When Open Program chooses another file
+  than the program before, that program's breakpoints are deleted,
+  the Traps page is emptied, and its stack is taken off the Backtrace
+  page.  They used to stay, though the breakpoints were at lines of a
+  file no longer in use and the stack was of a run that was over.
+  Choosing the same file again keeps them.
+
 0.2.1 (2026-12-03), an alpha release
 ------------------------------------
 

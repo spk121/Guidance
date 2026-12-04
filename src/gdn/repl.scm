@@ -638,10 +638,49 @@ with no line marked, so that breakpoints can be set before it has run."
       (gdn-source-view-show-location *gdn-source-view*
                                      (canonicalize-path script) 0 0))))
 
+;; The full name of the program that Run runs, as it was when the
+;; program was given or chosen, or #f.  A name from the command line
+;; may be relative, and the program, or the operator at the prompt,
+;; may change the working directory afterwards.
+(define *program-path* #f)
+
+(define (full-name file)
+  "FILE, a file name or #f, as `canonicalize-path' gives it, or as it
+is if there is no such file."
+  (and file
+       (or (false-if-exception (canonicalize-path file))
+           file)))
+
+(define (same-file? a b)
+  "True if A and B, each a file name or #f, name the same file.  A name
+from the command line may be relative, and one from the menu is not,
+so they are compared as `canonicalize-path' gives them."
+  (and a b (string=? (full-name a) (full-name b))))
+
+(define (forget-program!)
+  "Takes away what was set up for, or left by, the program that is
+being replaced: every trap, and the stack on the Backtrace page.  A
+breakpoint at a line of the old program means nothing in the new one,
+and its stack is of a run that is over."
+  (let ((traps (list-traps)))
+    (for-each delete-trap! traps)
+    (hash-clear! *line-breakpoints*)
+    (unless (null? traps)
+      (say "~&The ~a breakpoint~:p of the program before ~
+~:*~[~;was~:;were~] deleted.~%" (length traps))))
+  (gdn-update-backtrace! *gdn-backtrace-view* #f))
+
 (define (set-program! file)
   "Makes FILE the program that Run runs, in place of the one given on
 the command line, and without arguments.  The other options, such as
-the load path, stay as they are."
+the load path, stay as they are.
+
+If FILE is another file than the program before, that program's traps
+are deleted and its stack is taken off the Backtrace page.  Choosing
+the same file again, as after editing it, keeps them."
+  (unless (same-file? *program-path* file)
+    (forget-program!))
+  (set! *program-path* (full-name file))
   (set! *options*
     (map (lambda (entry)
            (case (car entry)
@@ -1165,6 +1204,7 @@ files given with -l, then calling the function given with -e."
   "Parses Guidance's command-line ARGS and applies the options that
 take effect at once."
   (set! *options* (gdn-parse-command-line args))
+  (set! *program-path* (full-name (option 'script)))
   (for-each (lambda (message)
               (say "guidance: ~a~%" message))
             (option 'notes))

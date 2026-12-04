@@ -1145,6 +1145,76 @@ marked in each, 0 for none, oldest first."
   (check "the chosen program has no arguments"
          (equal? (command-line) (list (program "greet.scm")))))
 
+(define-test "open: another program takes the traps and the stack away"
+  (run-repl
+   (list (request '(wake #f) 'add-source-trap (program "break.scm") 4)
+         (request '(wake #f) 'add-proc-trap-by-name "(guile)" "newline")
+         '(run #f)
+         (checkpoint "the program pauses, and its stack is shown"
+                     (lambda () (string-prefix? "(newline" (top-frame-call)))
+                     '(stop #f))
+         ;; The same file, by another name.
+         (request '(wake #f) 'set-program
+                  (string-append *test-dir* "/programs/../programs/break.scm"))
+         (checkpoint "the same program chosen again keeps its traps"
+                     (lambda () (= 2 (length (list-traps))))
+                     '(wake #f))
+         (checkpoint "and its stack"
+                     (lambda () (positive? (vector-length (last-backtrace))))
+                     '(wake #f))
+         (request '(wake #f) 'set-program (program "greet.scm"))
+         (checkpoint "another program has no traps"
+                     (lambda () (null? (list-traps)))
+                     '(wake #f))
+         (checkpoint "and none are shown"
+                     (lambda ()
+                       (equal? '(traps 0)
+                               (find (lambda (e) (eq? (car e) 'traps))
+                                     (reverse (events)))))
+                     '(wake #f))
+         (checkpoint "and the stack is gone from the Backtrace page"
+                     (lambda () (equal? (last-backtrace) #()))
+                     '(run #f))
+         '(quit 0))
+   (program "break.scm"))
+  (check "says that they were deleted, once"
+         (= 1 (count-occurrences
+               "The 2 breakpoints of the program before were deleted.")))
+  (check "the new program runs without pausing"
+         (and (output-contains? "Hello, world")
+              (= 1 (count-pauses)))))
+
+;; The program's name on the command line may be relative, and the
+;; working directory may change after it is given.
+(define-test "open: the same program, after the directory has changed"
+  (let ((dir (getcwd)))
+    (dynamic-wind
+      (lambda () (chdir *test-dir*))
+      (lambda ()
+        (run-repl
+         (list (request '(wake #f) 'add-source-trap (program "break.scm") 4)
+               '(eval "(chdir \"/\")")
+               (request '(wake #f) 'set-program (program "break.scm"))
+               (checkpoint "the trap is kept"
+                           (lambda () (= 1 (length (list-traps))))
+                           '(quit 0)))
+         "programs/break.scm"))
+      (lambda () (chdir dir))))
+  (check "nothing is said to be deleted"
+         (not (output-contains? "of the program before"))))
+
+(define-test "open: a first program, with a trap set before it"
+  (run-repl
+   (list (load-expression "procs.scm")
+         (request '(wake #f) 'add-source-trap (program "procs.scm") 2)
+         (request '(wake #f) 'set-program (program "greet.scm"))
+         (checkpoint "the trap is deleted"
+                     (lambda () (null? (list-traps)))
+                     '(quit 0))))
+  (check "says so"
+         (output-contains?
+          "The 1 breakpoint of the program before was deleted.")))
+
 ;; Programs are compiled so that they can be debugged: variables keep
 ;; their names, and stepping follows the lines as written.
 
