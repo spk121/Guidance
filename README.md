@@ -211,6 +211,8 @@ Pages
   running.
 - **Modules**: the loaded modules.  Expanding one lists its procedures,
   each of which can be shown on the Source page or given a breakpoint.
+  A procedure's check box is on while it has a breakpoint, however the
+  breakpoint was set, and goes off when it is deleted.
 - **Environment**: information about the process, such as environment
   variables, memory, and the locale.
 
@@ -228,9 +230,10 @@ There are a few ways to pause a program where you want to look at it.
    can be set before the program is loaded, and it remains when the
    program is run again.
 
-3. Set a breakpoint at a procedure, from the Modules page.  It is for
-   the procedure of that name, so it too remains when the program is
-   run again and defines the procedure again.
+3. Set a breakpoint at a procedure, with its check box on the Modules
+   page.  It is for the procedure of that name, so it too remains when
+   the program is run again and defines the procedure again.  A
+   procedure has one such breakpoint; clearing the box deletes it.
 
 4. Use Guile's trap procedures in the REPL, which Guidance makes
    available.  For example, to pause at `number->locale-string` in

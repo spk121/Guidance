@@ -416,9 +416,11 @@ str (const char *s)
 void
 gdn_lisp_request_proc_trap (GdnLisp *   self,
                             const char *module_name,
-                            const char *symbol)
+                            const char *symbol,
+                            gboolean    set)
 {
-  push_request (self, scm_list_3 (sym ("add-proc-trap-by-name"),
+  push_request (self, scm_list_3 (sym (set ? "add-proc-trap-by-name"
+                                           : "delete-proc-trap-by-name"),
                                   str (module_name), str (symbol)));
 }
 

@@ -21,6 +21,15 @@ Not yet released.  What is here is on the master branch.
   page keeps a history for Undo any more, which used to hold deleted
   text in memory.
 
+* Breakpoints on the Modules page.  A procedure has a check box in
+  place of the button that set a breakpoint.  The button gave no sign
+  that anything had happened, the breakpoint being listed on another
+  page, and each click made another breakpoint for the same procedure.
+  The box is on while the procedure has a breakpoint, also one set
+  with `add-trap-at-procedure-call!', and goes off when the breakpoint
+  is deleted on the Traps page.  Clearing it deletes the breakpoint.
+  A procedure now has at most one breakpoint of this kind.
+
 0.2.1 (2026-12-03), an alpha release
 ------------------------------------
 

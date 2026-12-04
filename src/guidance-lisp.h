@@ -82,9 +82,12 @@ gboolean gdn_lisp_is_running (GdnLisp *self);
 
 /* GTK THREAD: Requests to the REPL.  Traps belong to the REPL thread,
  * so they are always set there.  See process-request in (gdn repl). */
+/* Sets a trap at the procedure SYMBOL of the module, or, if SET is
+ * false, deletes the one that it has. */
 void gdn_lisp_request_proc_trap (GdnLisp *   self,
                                  const char *module_name,
-                                 const char *symbol);
+                                 const char *symbol,
+                                 gboolean    set);
 void gdn_lisp_request_source_trap (GdnLisp *self, const char *file, int line);
 void gdn_lisp_request_trap_enabled (GdnLisp *self, int index, gboolean enable);
 void gdn_lisp_request_trap_delete (GdnLisp *self, int index);

@@ -24,7 +24,8 @@ G_BEGIN_DECLS
 
 /* An entry on the Modules page: either a module, or a procedure in a
  * module.  It holds only plain data, copied from the REPL thread, so
- * the GTK thread never touches Guile objects.  Its properties, which
+ * the GTK thread never touches Guile objects.  It is used in the GTK
+ * thread only, once it has been handed over.  Its properties, which
  * module-view.ui binds the page's cells to, are listed in
  * guidance-module-info.c. */
 
@@ -41,6 +42,12 @@ GdnModuleInfo *gdn_module_info_new_procedure (const char *module_name,
 gboolean    gdn_module_info_is_module (GdnModuleInfo *info);
 /* For a procedure, the name of its module; for a module, its name. */
 const char *gdn_module_info_get_module_name (GdnModuleInfo *info);
+/* What the row shows: a module's name, or a procedure's. */
+const char *gdn_module_info_get_name (GdnModuleInfo *info);
+/* Whether a procedure has a trap at its binding.  Setting it tells the
+ * row's check box, which is bound to it.  GTK thread only. */
+gboolean    gdn_module_info_get_trapped (GdnModuleInfo *info);
+void        gdn_module_info_set_trapped (GdnModuleInfo *info, gboolean trapped);
 /* The absolute path of the source file, or NULL if unknown. */
 const char *gdn_module_info_get_file (GdnModuleInfo *info);
 
