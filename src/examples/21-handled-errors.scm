@@ -34,7 +34,7 @@
 
 (_break_)
 (display (list (safe-divide 1 0)
-               (parse "12")
+               (parse #f)
                (first-item '())
                (find-negative '(3 1 -4 1 -5))))
 (newline)
