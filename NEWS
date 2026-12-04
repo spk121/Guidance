@@ -13,6 +13,14 @@ Not yet released.  What is here is on the master branch.
   file no longer in use and the stack was of a run that was over.
   Choosing the same file again keeps them.
 
+* Clearing the Terminal and the Peek log.  A button at the end of the
+  Terminal's entry line, or Ctrl+Shift+L, takes all the text off
+  the Terminal, as after output without end from a program.  The Peek
+  log's Clear button is now an icon of the same kind.  Both give the
+  memory that the text took back to the system: the text of neither
+  page keeps a history for Undo any more, which used to hold deleted
+  text in memory.
+
 0.2.1 (2026-12-03), an alpha release
 ------------------------------------
 

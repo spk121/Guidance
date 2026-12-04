@@ -4,7 +4,8 @@
   below it a prompt, an entry, and a menu of what was entered before.
 
   The menu is empty here: guidance-terminal-view.c fills it as lines
-  are entered, each item naming the action terminal.recall.
+  are entered, each item naming the action terminal.recall.  The button at
+  the end of the line names the action terminal.clear.
 -->
 <interface>
   <requires lib="gtk" version="4.22"/>
@@ -52,6 +53,9 @@
   </object>
   <object class="GtkTextBuffer" id="text_buffer">
     <property name="tag-table">text_tag_table</property>
+    <!-- Nothing here is undone, and a history for Undo would keep
+         deleted text in memory. -->
+    <property name="enable-undo">False</property>
   </object>
   <template class="GdnTerminalView" parent="GtkBox">
     <property name="orientation">vertical</property>
@@ -108,6 +112,16 @@
             <property name="tooltip-text">Recent entries</property>
             <property name="menu-model">history_menu</property>
             <property name="sensitive">False</property>
+          </object>
+        </child>
+        <child>
+          <object class="GtkButton">
+            <property name="icon-name">edit-clear-all-symbolic</property>
+            <property name="tooltip-text">Clear the Terminal (Ctrl+Shift+L)</property>
+            <property name="action-name">terminal.clear</property>
+            <style>
+              <class name="flat" />
+            </style>
           </object>
         </child>
       </object>

@@ -318,6 +318,11 @@ gdn_application_window_init (GdnApplicationWindow *self)
 {
   gtk_widget_init_template (GTK_WIDGET (self));
 
+  /* The Peek log is only added to and cleared, and a history for Undo
+   * would keep its deleted text in memory. */
+  gtk_text_buffer_set_enable_undo (gtk_text_view_get_buffer (self->peek_view),
+                                   FALSE);
+
   self->lisp = g_object_new (GDN_LISP_TYPE, NULL);
 
   gdn_terminal_view_connect_ports (self->terminal_view,
@@ -734,7 +739,7 @@ gdn_application_window_focus_entry (GdnApplicationWindow *self)
 static void
 clear_peek_log (GdnApplicationWindow *self)
 {
-  gtk_text_buffer_set_text (gtk_text_view_get_buffer (self->peek_view), "", 0);
+  xgtk_text_buffer_clear (gtk_text_view_get_buffer (self->peek_view));
 }
 
 typedef struct

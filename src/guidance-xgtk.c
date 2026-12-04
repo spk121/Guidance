@@ -17,7 +17,11 @@
  */
 
 #include "guidance-xgtk.h"
+#include "guidance-config.h"
 #include <stdio.h>
+#ifdef HAVE_MALLOC_TRIM
+#include <malloc.h>
+#endif
 
 /* Atomic: the window has been closed. */
 static gint closed = FALSE;
@@ -171,6 +175,22 @@ xgtk_text_buffer_drop_old_text (GtkTextBuffer *buffer,
   gtk_text_buffer_get_start_iter (buffer, &start);
   gtk_text_buffer_delete (buffer, &start, &cut);
   return TRUE;
+}
+
+void
+xgtk_text_buffer_clear (GtkTextBuffer *buffer)
+{
+  g_assert (GTK_IS_TEXT_BUFFER (buffer));
+
+  GtkTextIter start, end;
+
+  gtk_text_buffer_get_bounds (buffer, &start, &end);
+  gtk_text_buffer_delete (buffer, &start, &end);
+#ifdef HAVE_MALLOC_TRIM
+  /* Freed memory is kept by the C library for the next allocation.
+   * After megabytes of text, give it back. */
+  malloc_trim (0);
+#endif
 }
 
 void
