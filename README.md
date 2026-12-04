@@ -98,6 +98,13 @@ Press Run (F5) to run FILE with the ARGs, as `guile FILE ARG...`
 would.  The program sees its own command line, so `(command-line)`
 returns `("FILE" "ARG" ...)`.  Without a FILE, Guidance is a REPL.
 
+The program can be run again and again.  FILE, and the files and
+directories given with `-l`, `-L` and `-C`, are found each time
+where they were when Guidance started, also if they were named
+relative to the working directory and that has changed since.  A
+program that changes the working directory has it put back when the
+run ends, so that the next run starts where this one did.
+
 The menu's Open Program (Ctrl+O) chooses a program in place of FILE,
 without arguments.  The options, such as `-L`, stay in effect.  If it
 is another file than the program before, that program's breakpoints

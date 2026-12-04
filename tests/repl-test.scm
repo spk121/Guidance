@@ -1273,6 +1273,60 @@ marked in each, 0 for none, oldest first."
   (check "nothing is said to be deleted"
          (not (output-contains? "of the program before"))))
 
+;; A program may change the working directory, and can be run again.
+(define (in-test-dir thunk)
+  "Calls THUNK with the tests' directory as the working directory."
+  (let ((dir (getcwd)))
+    (dynamic-wind
+      (lambda () (chdir *test-dir*))
+      thunk
+      (lambda () (chdir dir)))))
+
+(define-test "run: a program that changes the directory runs again"
+  (in-test-dir
+   (lambda ()
+     (run-repl
+      (list '(run #f)
+            (checkpoint "the directory is as it was after the run"
+                        (lambda () (equal? (getcwd) *test-dir*))
+                        '(run #f))
+            '(quit 0))
+      "programs/chdir.scm")))
+  (check "both runs start in the same directory"
+         (= 2 (count-occurrences
+               (string-append "started in " (basename *test-dir*)))))
+  (check "the program is found both times"
+         (not (output-contains? "Cannot find the program")))
+  (check "the operator is told, each time"
+         (= 2 (count-occurrences
+               "The program changed the working directory."))))
+
+(define-test "run: a program named relatively, after the operator's chdir"
+  (in-test-dir
+   (lambda ()
+     (run-repl
+      (list '(eval "(chdir \"/\")")
+            '(run #f)
+            (checkpoint "the operator's directory is kept"
+                        (lambda () (equal? (getcwd) "/"))
+                        '(quit 0)))
+      "-L" "programs/modules" "-L" "programs/not-made-yet"
+      "-l" "programs/greet.scm" "programs/chdir.scm")))
+  (check "the file given with -l is found"
+         (output-contains? "Hello, world"))
+  (check "the program is found, and runs in the operator's directory"
+         (output-contains? "started in /"))
+  (check "nothing is said of a change that the program did not make"
+         (not (output-contains? "changed the working directory")))
+  (check "the directory given with -L is on the load path in full"
+         (and (member (string-append *test-dir* "/programs/modules")
+                      %load-path)
+              (not (member "programs/modules" %load-path))))
+  (check "and so is one that does not exist yet"
+         (and (member (string-append *test-dir* "/programs/not-made-yet")
+                      %load-path)
+              (not (member "programs/not-made-yet" %load-path)))))
+
 (define-test "open: a first program, with a trap set before it"
   (run-repl
    (list (load-expression "procs.scm")
