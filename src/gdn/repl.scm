@@ -687,10 +687,10 @@ take effect if some is.~%" (basename file) line))
 (define (show-program-source!)
   "Shows the program that Run runs on the Source page, from its top and
 with no line marked, so that breakpoints can be set before it has run."
-  (let ((script (option 'script)))
-    (when (and script (file-exists? script))
-      (gdn-source-view-show-location *gdn-source-view*
-                                     (canonicalize-path script) 0 0))))
+  ;; By its full name: the name as it was given may be relative, and
+  ;; the working directory may have changed since.
+  (when (and *program-path* (file-exists? *program-path*))
+    (gdn-source-view-show-location *gdn-source-view* *program-path* 0 0)))
 
 ;; The full name of the program that Run runs, as it was when the
 ;; program was given or chosen, or #f.  A name from the command line
@@ -699,11 +699,15 @@ with no line marked, so that breakpoints can be set before it has run."
 (define *program-path* #f)
 
 (define (full-name file)
-  "FILE, a file name or #f, as `canonicalize-path' gives it, or as it
-is if there is no such file."
+  "FILE, a file name or #f, as `canonicalize-path' gives it.  If there
+is no such file, a relative name is made absolute from the working
+directory, so that it names the same place when that has changed and
+the file has since been made."
   (and file
        (or (false-if-exception (canonicalize-path file))
-           file)))
+           (if (absolute-file-name? file)
+               file
+               (in-vicinity (getcwd) file)))))
 
 (define (same-file? a b)
   "True if A and B, each a file name or #f, name the same file.  A name
@@ -1228,6 +1232,17 @@ exception."
    ((option 'expression) "the expression given with -c")
    (else #f)))
 
+(define (restore-directory! directory)
+  "Makes DIRECTORY the working directory again, if a program that has
+run changed it, and says so.  The next run then starts where this one
+did, and so does what the operator enters."
+  (unless (equal? (false-if-exception (getcwd)) directory)
+    (if (false-if-exception (begin (chdir directory) #t))
+        (say "~&The program changed the working directory.  It is ~a \
+again.~%" directory)
+        (say-error "~&The program changed the working directory, and \
+~a cannot be returned to.~%" directory))))
+
 (define (run-program)
   "Runs the program given on Guidance's command line, under the
 debugger, as Guile would: with its own command line, after loading the
@@ -1238,18 +1253,21 @@ files given with -l, then calling the function given with -e."
     (cond
      ((and (not script) (not expression))
       (say "No program was given on the command line.~%"))
-     ((and script (not (file-exists? script)))
+     ((and script (not (file-exists? *program-path*)))
       (say "Cannot find the program ~s.~%" script))
      (else
-      (let ((path (and script (canonicalize-path script))))
+      ;; The program is found by its full name, as it was when it was
+      ;; given, wherever the working directory is now.  Its own
+      ;; command line has the name as it was given.
+      (let ((path (and script *program-path*))
+            (directory (getcwd)))
         (forget-finished-threads!)
         (say "Running ~a~%" (or path (program-name)))
         (run-under-debugger
          (lambda ()
            (set-program-arguments
             (cons (or script "guidance") (option 'arguments)))
-           (for-each (lambda (file) (load (canonicalize-path file)))
-                     (option 'load-files))
+           (for-each load (option 'load-files))
            (if path
                (load path)
                (eval-forms expression))
@@ -1260,12 +1278,22 @@ files given with -l, then calling the function given with -e."
               (command-line)))))
         ;; However the run ended: by itself, with Stop, or with an
         ;; error and then Stop.
-        (end-program-threads!))))))
+        (end-program-threads!)
+        (restore-directory! directory))))))
 
 (define (apply-command-line! args)
   "Parses Guidance's command-line ARGS and applies the options that
 take effect at once."
-  (set! *options* (gdn-parse-command-line args))
+  ;; File names are made full here, while the working directory is
+  ;; the one that they were given in.  The program, or the operator,
+  ;; may change it, and the program can be run again after that.
+  (set! *options*
+    (map (lambda (entry)
+           (case (car entry)
+             ((load-files load-path compiled-path)
+              (cons (car entry) (map full-name (cdr entry))))
+             (else entry)))
+         (gdn-parse-command-line args)))
   (set! *program-path* (full-name (option 'script)))
   (for-each (lambda (message)
               (say "guidance: ~a~%" message))
