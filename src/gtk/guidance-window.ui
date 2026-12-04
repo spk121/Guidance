@@ -193,7 +193,11 @@
                                     </child>
                                     <child>
                                       <object class="GtkButton">
-                                        <property name="label">Clear</property>
+                                        <property name="icon-name">edit-clear-all-symbolic</property>
+                                        <property name="tooltip-text">Clear the Peek log</property>
+                                        <style>
+                                          <class name="flat" />
+                                        </style>
                                         <signal name="clicked" handler="clear_peek_log" swapped="yes"/>
                                       </object>
                                     </child>

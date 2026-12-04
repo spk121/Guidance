@@ -457,6 +457,21 @@ wait_for 'end of input after ("first" "last")'
 wait_for "[prompt repl>]" 2
 stop_app
 
+# Ctrl+Shift+L clears the Terminal, which goes on working.
+start
+# The output is not in what is typed, and the prompt comes after it.
+type_line "(display (string-append \"sp\" \"ew\"))"
+wait_for "spew"
+wait_for "[prompt repl>]" 2
+key ctrl+shift+l
+wait_for "[terminal cleared: "
+grep -qF "[terminal cleared: 0 characters" "$TRANSCRIPT" &&
+    fail "the Terminal had no text to clear"
+wait_for "characters, 0 left]"
+type_line "(+ 1 2)"
+wait_for "→ 3"
+stop_app
+
 # An expression over several lines, and the history.
 start
 type_line "(define (twice x)"

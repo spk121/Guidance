@@ -76,6 +76,9 @@ static gboolean history_step (GdnTerminalView *self, gboolean older);
 static void     recall_action (GtkWidget * widget,
                                const char *action_name,
                                GVariant *  parameter);
+static void     clear_action (GtkWidget * widget,
+                              const char *action_name,
+                              GVariant *  parameter);
 static void     add_to_history (GdnTerminalView *self, const char *text,
                                 gboolean continues);
 static void     write_to_program (GdnTerminalView *self,
@@ -170,6 +173,13 @@ gdn_terminal_view_class_init (GdnTerminalViewClass *klass)
   gtk_widget_class_bind_template_callback (widget_class, entry_key_pressed);
   gtk_widget_class_install_action (widget_class, "terminal.recall", "s",
                                    recall_action);
+  gtk_widget_class_install_action (widget_class, "terminal.clear", NULL,
+                                   clear_action);
+  /* With Shift, so that it is not pressed by accident, or by those
+   * to whom Ctrl+L means redraw. */
+  gtk_widget_class_add_binding_action (widget_class, GDK_KEY_L,
+                                       GDK_CONTROL_MASK | GDK_SHIFT_MASK,
+                                       "terminal.clear", NULL);
 
   signals[ENTRY] =
       g_signal_new ("entry", G_TYPE_FROM_CLASS (klass),
@@ -933,6 +943,34 @@ append_text (GdnTerminalView *self, const char *text, const char *tag_name)
     self->scroll_source =
         g_idle_add_full (G_PRIORITY_LOW, scroll_to_end, g_object_ref (self),
                          g_object_unref);
+}
+
+/* The action terminal.clear: takes all the text off the Terminal, as
+ * after output without end from a program.  The prompt and the entry
+ * are not part of the text, and stay; so does the history. */
+static void
+clear_action (GtkWidget *                widget,
+              G_GNUC_UNUSED const char * action_name,
+              G_GNUC_UNUSED GVariant *   parameter)
+{
+  GdnTerminalView *self = GDN_TERMINAL_VIEW (widget);
+  GtkTextBuffer *  buffer = gtk_text_view_get_buffer (self->text_view);
+  int              before = gtk_text_buffer_get_char_count (buffer);
+
+  xgtk_text_buffer_clear (buffer);
+  self->line_chars = 0;
+  self->trimmed = FALSE;
+  self->trim_noted = FALSE;
+
+  /* The transcript keeps everything.  For the tests, it notes this,
+   * with how much text there was and how much there is now. */
+  char *note = g_strdup_printf ("%s[terminal cleared: %d characters, "
+                                "%d left]\n",
+                                self->at_line_start ? "" : "\n", before,
+                                gtk_text_buffer_get_char_count (buffer));
+  xgtk_transcribe (note);
+  g_free (note);
+  self->at_line_start = TRUE;
 }
 
 ////////////////////////////////////////////////////////////////

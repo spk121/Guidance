@@ -189,8 +189,11 @@ Pages
   monospace font, with the entries made in bold.  Error output is
   shown in another color; so is text that the program colors
   red.  Other terminal escape sequences, such as colors and cursor
-  movement, are dropped.
-- **Peek**: entries logged by `_pk_`; see below.
+  movement, are dropped.  The button at the end of the entry's line,
+  or Ctrl+Shift+L, clears the text, as after output without end from
+  a program; the entries made before stay in the history.
+- **Peek**: entries logged by `_pk_`; see below.  The button at the
+  top of the page clears the log.
 - **Backtrace**: the stack of the paused program, innermost first.
   Clicking a frame shows its variables, and makes it the frame in
   which expressions are evaluated.  Clicking a frame's location shows

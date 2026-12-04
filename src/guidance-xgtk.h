@@ -69,6 +69,13 @@ gpointer xgtk_widget_ref_template_object (GtkWidget * widget,
 void xgtk_list_store_replace_all_on_main (GListStore *store,
                                           GPtrArray * items);
 
+/* Deletes all the text of BUFFER, and gives the memory that it took
+ * back to the system where the C library can.  The text of a buffer
+ * that keeps a history for Undo stays in memory after it is deleted,
+ * so BUFFER should have been made with enable-undo off.  GTK thread
+ * only. */
+void xgtk_text_buffer_clear (GtkTextBuffer *buffer);
+
 /* Keeps BUFFER from growing without limit.  If it has more than
  * MAX_LINES lines or MAX_CHARS characters, deletes its oldest text, in
  * whole lines where it can, until it has at most KEEP_LINES lines and
