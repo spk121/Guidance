@@ -5,9 +5,14 @@
 
   It is a tree, like the Environment page, so its model is made in
   guidance-module-view.c and a row's item is reached through its
-  GtkTreeListRow.  A row has a name and two buttons.  Each button names
-  an action of the page and binds the action's target to a property of
-  the row; it is shown only where it applies, which is another property.
+  GtkTreeListRow.  A row has a name, a button and a check box, each
+  shown only where it applies, which is a property of the row.
+
+  The button names an action of the page and binds the action's target
+  to a property of the row.  The check box is on while the procedure
+  has a trap, which is another property; when the operator changes it,
+  the page is told (trap_toggled), and asks for the trap to be set or
+  deleted.
 
   The procedures of a module are asked for when its row is opened.
   Nothing says that a row has been opened but the row itself, so the
@@ -38,6 +43,10 @@
         <property name="child">
           <object class="GtkBox">
             <property name="spacing">6</property>
+            <!-- Clear of the scroll bar, which lies over the end of
+                 the row while the pointer is near it and would take
+                 the clicks meant for the check box. -->
+            <property name="margin-end">18</property>
             <child>
               <object class="GtkLabel">
                 <property name="xalign">0</property>
@@ -76,13 +85,10 @@
               </object>
             </child>
             <child>
-              <object class="GtkButton">
-                <property name="icon-name">media-record</property>
-                <property name="has-frame">False</property>
+              <object class="GtkCheckButton">
                 <property name="tooltip-text">Pause when this is called</property>
-                <property name="action-name">module.trap</property>
-                <binding name="action-target">
-                  <lookup name="trap-target" type="GdnModuleInfo">
+                <binding name="active">
+                  <lookup name="trapped" type="GdnModuleInfo">
                     <lookup name="item" type="GtkTreeListRow">
                       <lookup name="item">GtkListItem</lookup>
                     </lookup>
@@ -95,6 +101,7 @@
                     </lookup>
                   </lookup>
                 </binding>
+                <signal name="notify::active" handler="trap_toggled"/>
               </object>
             </child>
           </object>

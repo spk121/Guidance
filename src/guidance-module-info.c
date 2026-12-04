@@ -28,6 +28,7 @@ struct _GdnModuleInfo
   char *      file; /* NULL if unknown */
   int         line; /* 0 if unknown */
   gboolean    trappable;
+  gboolean    trapped;
   GListStore *children; /* of GdnModuleInfo, for a module */
 };
 
@@ -47,16 +48,16 @@ gdn_module_info_finalize (GObject *object)
 }
 
 /* What the cells of the Modules page are bound to, in module-view.ui.
- * All are read from what the row was made with, which does not
- * change:
+ * All but "trapped" are read from what the row was made with, which
+ * does not change:
  *
  *   "name"             what the row shows                      string
  *   "has-file"         whether its source file is known        boolean
  *   "trappable"        whether a trap can be set on it         boolean
+ *   "trapped"          whether it has one; this changes, and   boolean
+ *                      says so; see gdn_module_info_set_trapped
  *   "location-target"  the target of module.show-source: the   GVariant
  *                      file, "" if there is none, and the line   (si)
- *   "trap-target"      the target of module.trap: the module's GVariant
- *                      name and the procedure's                  (ss)
  */
 enum
 {
@@ -64,8 +65,8 @@ enum
   PROP_NAME,
   PROP_HAS_FILE,
   PROP_TRAPPABLE,
+  PROP_TRAPPED,
   PROP_LOCATION_TARGET,
-  PROP_TRAP_TARGET,
   N_PROPS
 };
 
@@ -90,6 +91,9 @@ gdn_module_info_get_property (GObject *   object,
     case PROP_TRAPPABLE:
       g_value_set_boolean (value, self->trappable);
       break;
+    case PROP_TRAPPED:
+      g_value_set_boolean (value, self->trapped);
+      break;
     case PROP_LOCATION_TARGET:
       /* Always a target of the action's type: a button with none is
        * warned about, though the one for a row without a file is not
@@ -98,11 +102,6 @@ gdn_module_info_get_property (GObject *   object,
                            g_variant_new ("(si)",
                                           self->file != NULL ? self->file : "",
                                           MAX (self->line, 1)));
-      break;
-    case PROP_TRAP_TARGET:
-      g_value_set_variant (value,
-                           g_variant_new ("(ss)", self->module_name,
-                                          self->name));
       break;
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, property_id, pspec);
@@ -123,10 +122,10 @@ gdn_module_info_class_init (GdnModuleInfoClass *klass)
       g_param_spec_boolean ("has-file", NULL, NULL, FALSE, flags);
   properties[PROP_TRAPPABLE] =
       g_param_spec_boolean ("trappable", NULL, NULL, FALSE, flags);
+  properties[PROP_TRAPPED] = g_param_spec_boolean (
+      "trapped", NULL, NULL, FALSE, flags | G_PARAM_EXPLICIT_NOTIFY);
   properties[PROP_LOCATION_TARGET] = g_param_spec_variant (
       "location-target", NULL, NULL, G_VARIANT_TYPE ("(si)"), NULL, flags);
-  properties[PROP_TRAP_TARGET] = g_param_spec_variant (
-      "trap-target", NULL, NULL, G_VARIANT_TYPE ("(ss)"), NULL, flags);
   g_object_class_install_properties (object_class, N_PROPS, properties);
 }
 
@@ -179,6 +178,28 @@ const char *
 gdn_module_info_get_module_name (GdnModuleInfo *info)
 {
   return info->module_name;
+}
+
+const char *
+gdn_module_info_get_name (GdnModuleInfo *info)
+{
+  return info->name;
+}
+
+gboolean
+gdn_module_info_get_trapped (GdnModuleInfo *info)
+{
+  return info->trapped;
+}
+
+void
+gdn_module_info_set_trapped (GdnModuleInfo *info, gboolean trapped)
+{
+  trapped = !!trapped;
+  if (info->trapped == trapped)
+    return;
+  info->trapped = trapped;
+  g_object_notify_by_pspec (G_OBJECT (info), properties[PROP_TRAPPED]);
 }
 
 const char *

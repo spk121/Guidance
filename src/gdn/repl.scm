@@ -533,11 +533,51 @@ vectors #(INDEX FILE LINE ENABLED?)."
                                (trap-enabled? idx)))))
               (list-traps)))
 
+;; The traps for calls of a procedure by its binding: the trap's index
+;; to (VARIABLE . HOMES).  HOMES is a list of (MODULE-NAME . NAME),
+;; both strings as the Modules page has them, one for each module that
+;; has VARIABLE as its own.  An index stays here after its trap is
+;; deleted, as in *line-breakpoints*; indexes are not used again.
+(define *binding-traps* (make-hash-table))
+
+(define (binding-traps)
+  "Returns the traps at bindings that still exist, as a list of
+(INDEX VARIABLE . HOMES)."
+  (filter-map (lambda (idx)
+                (let ((entry (hashv-ref *binding-traps* idx)))
+                  (and entry (cons idx entry))))
+              (list-traps)))
+
+(define (binding-trap variable)
+  "Returns the index of the trap at VARIABLE's binding, or #f."
+  (any (lambda (entry) (and (eq? (cadr entry) variable) (car entry)))
+       (binding-traps)))
+
+(define (binding-homes variable name)
+  "Returns a list of (MODULE-NAME . NAME), both strings, for each
+loaded module in which the symbol NAME is bound to VARIABLE as the
+module's own."
+  (filter-map (lambda (module)
+                (and (eq? (module-local-variable module name) variable)
+                     (cons (object->string (module-name module))
+                           (symbol->string name))))
+              (gdn-loaded-modules)))
+
+(define (module-traps)
+  "Returns a vector with an entry #(MODULE-NAME NAME), both strings, for
+each procedure of a module that has a trap at its binding."
+  (list->vector
+   (append-map (lambda (entry)
+                 (map (lambda (home) (vector (car home) (cdr home)))
+                      (cddr entry)))
+               (binding-traps))))
+
 (define (refresh-traps!)
-  "Sends the trap list to the Traps page, and the breakpoints at lines
-to the Source page."
+  "Sends the trap list to the Traps page, the breakpoints at lines to
+the Source page, and the procedures with a trap to the Modules page."
   (gdn-update-traps! *gdn-trap-view* (list-traps))
-  (gdn-set-source-breakpoints! *gdn-source-view* (line-breakpoints)))
+  (gdn-set-source-breakpoints! *gdn-source-view* (line-breakpoints))
+  (gdn-set-module-traps! *gdn-module-view* (module-traps)))
 
 (define (refresh-views!)
   "Updates the information pages of the GUI.  This does not fail: a
@@ -588,14 +628,28 @@ error."
 
 (define (add-binding-trap! variable name)
   "Adds a trap to the trap list for calls to the procedure that
-VARIABLE holds, whichever it is at the time.  NAME is its name."
-  (let* ((idx #f)
-         (trap (gdn-trap-at-binding
-                variable
-                (lambda (frame)
-                  (trap-handler frame idx (trap-name idx))))))
-    (set! idx (add-trap! trap (format #f "Breakpoint at ~a" name)))
-    idx))
+VARIABLE holds, whichever it is at the time, and returns its index.
+NAME is its name, a symbol.  A binding has one such trap: if there is
+one already, its index is returned and none is added."
+  (or (binding-trap variable)
+      (let* ((idx #f)
+             (trap (gdn-trap-at-binding
+                    variable
+                    (lambda (frame)
+                      (trap-handler frame idx (trap-name idx))))))
+        (set! idx (add-trap! trap (format #f "Breakpoint at ~a" name)))
+        (hashv-set! *binding-traps* idx
+                    (cons variable (binding-homes variable name)))
+        idx)))
+
+(define (delete-binding-traps! module-name-string symbol-string)
+  "Deletes the trap at the binding of SYMBOL-STRING in the module
+named by MODULE-NAME-STRING, if there is one."
+  (let ((home (cons module-name-string symbol-string)))
+    (for-each (lambda (entry)
+                (when (member home (cddr entry))
+                  (delete-trap! (car entry))))
+              (binding-traps))))
 
 (define (add-trap-at-procedure-call! proc)
   "Adds a trap to the trap list for calls to PROC, and returns its
@@ -665,6 +719,7 @@ and its stack is of a run that is over."
   (let ((traps (list-traps)))
     (for-each delete-trap! traps)
     (hash-clear! *line-breakpoints*)
+    (hash-clear! *binding-traps*)
     (unless (null? traps)
       (say "~&The ~a breakpoint~:p of the program before ~
 ~:*~[~;was~:;were~] deleted.~%" (length traps))))
@@ -697,7 +752,9 @@ the same file again, as after editing it, keeps them."
 with arguments of the right types."
   (match request
     (('add-proc-trap (? procedure?)) #t)
-    (('add-proc-trap-by-name (? string?) (? string?)) #t)
+    (((or 'add-proc-trap-by-name 'delete-proc-trap-by-name)
+      (? string?) (? string?))
+     #t)
     (('add-source-trap (? string?) (? exact-integer? line)) (>= line 1))
     (((or 'enable-trap 'disable-trap 'delete-trap) (? exact-integer?)) #t)
     (('module-procedures (? string?)) #t)
@@ -716,11 +773,16 @@ and otherwise ignored."
        ((add-proc-trap)
         (report-new-trap (add-trap-at-procedure-call! (cadr request))))
        ;; (add-proc-trap-by-name MODULE-NAME SYMBOL), both strings
+       ;; A second one for the same procedure adds nothing.
        ((add-proc-trap-by-name)
-        (report-new-trap
-         (call-with-values
-             (lambda () (lookup-binding (cadr request) (caddr request)))
-           add-binding-trap!)))
+        (call-with-values
+            (lambda () (lookup-binding (cadr request) (caddr request)))
+          (lambda (variable name)
+            (unless (binding-trap variable)
+              (report-new-trap (add-binding-trap! variable name))))))
+       ;; (delete-proc-trap-by-name MODULE-NAME SYMBOL), both strings
+       ((delete-proc-trap-by-name)
+        (delete-binding-traps! (cadr request) (caddr request)))
        ;; (add-source-trap FILE LINE)
        ((add-source-trap)
         (report-new-trap (add-source-trap! (cadr request) (caddr request))))

@@ -28,6 +28,9 @@ struct _GdnModuleView
 
   GListStore *      store; /* of GdnModuleInfo for modules */
   GtkTreeListModel *model;
+  /* The procedures that have a trap, as the REPL last gave them: a
+   * set of keys, each as trap_key makes it. */
+  GHashTable *      trapped;
 };
 
 G_DEFINE_TYPE (GdnModuleView, gdn_module_view, GTK_TYPE_BOX)
@@ -50,9 +53,9 @@ static void        module_row_bound (GtkTreeExpander *expander,
 static void        show_source_action (GtkWidget * widget,
                                        const char *action_name,
                                        GVariant *  parameter);
-static void        trap_action (GtkWidget * widget,
-                                const char *action_name,
-                                GVariant *  parameter);
+static void        trap_toggled (GtkCheckButton *button,
+                                 GParamSpec *    pspec,
+                                 GtkListItem *   list_item);
 
 ////////////////////////////////////////////////////////////////
 // INITIALIZATION
@@ -75,6 +78,7 @@ gdn_module_view_finalize (GObject *object)
 
   g_clear_object (&self->model);
   g_clear_object (&self->store);
+  g_clear_pointer (&self->trapped, g_hash_table_unref);
   G_OBJECT_CLASS (gdn_module_view_parent_class)->finalize (object);
 }
 
@@ -94,14 +98,16 @@ gdn_module_view_class_init (GdnModuleViewClass *klass)
                                         list_view);
   /* Named in the markup of a row. */
   gtk_widget_class_bind_template_callback (widget_class, module_row_bound);
+  gtk_widget_class_bind_template_callback (widget_class, trap_toggled);
   gtk_widget_class_install_action (widget_class, "module.show-source", "(si)",
                                    show_source_action);
-  gtk_widget_class_install_action (widget_class, "module.trap", "(ss)",
-                                   trap_action);
 
+  /* The module's name, the procedure's, and whether it is to have a
+   * trap or to lose the one it has. */
   signals[TRAP] = g_signal_new ("trap", G_TYPE_FROM_CLASS (klass),
                                 G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
-                                G_TYPE_NONE, 2, G_TYPE_STRING, G_TYPE_STRING);
+                                G_TYPE_NONE, 3, G_TYPE_STRING, G_TYPE_STRING,
+                                G_TYPE_BOOLEAN);
   signals[LOCATION] = g_signal_new ("location", G_TYPE_FROM_CLASS (klass),
                                     G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
                                     G_TYPE_NONE, 3, G_TYPE_STRING, G_TYPE_INT,
@@ -117,6 +123,8 @@ gdn_module_view_init (GdnModuleView *self)
   gtk_widget_init_template (GTK_WIDGET (self));
 
   self->store = g_list_store_new (GDN_MODULE_INFO_TYPE);
+  self->trapped = g_hash_table_new_full (g_str_hash, g_str_equal, g_free,
+                                         NULL);
   self->model = gtk_tree_list_model_new (
       G_LIST_MODEL (g_object_ref (self->store)), FALSE, FALSE,
       create_child_model, self, NULL);
@@ -204,17 +212,69 @@ show_source_action (GtkWidget *                widget,
   g_signal_emit (widget, signals[LOCATION], 0, file, line, 0);
 }
 
-/* The action "module.trap", which a procedure's second button
- * activates with its module's name and its own. */
+/* A procedure's check box has changed: named as the handler of its
+ * "notify::active" in module-view.ui.
+ *
+ * It changes when the operator clicks it, which asks for a trap to be
+ * set or deleted; and when its row is given a procedure, or the
+ * procedure's trap comes or goes, which sets it to the procedure's
+ * state and asks for nothing.  The two are told apart by whether the
+ * box now differs from the procedure.
+ *
+ * On a click the procedure is marked at once, as the box is.  The REPL
+ * answers each request with the procedures that have traps, which puts
+ * the mark right, and the box with it, if the request came to
+ * nothing. */
 static void
-trap_action (GtkWidget *                widget,
-             G_GNUC_UNUSED const char *action_name,
-             GVariant *                 parameter)
+trap_toggled (GtkCheckButton *          button,
+              G_GNUC_UNUSED GParamSpec *pspec,
+              GtkListItem *             list_item)
 {
-  const char *module_name, *name;
+  GtkTreeListRow *row = gtk_list_item_get_item (list_item);
+  GtkWidget *     view = gtk_widget_get_ancestor (GTK_WIDGET (button),
+                                                  GDN_TYPE_MODULE_VIEW);
+  gboolean        active = gtk_check_button_get_active (button);
+  GdnModuleInfo * info;
 
-  g_variant_get (parameter, "(&s&s)", &module_name, &name);
-  g_signal_emit (widget, signals[TRAP], 0, module_name, name);
+  if (row == NULL || view == NULL)
+    return;
+  info = GDN_MODULE_INFO (gtk_tree_list_row_get_item (row));
+  if (info != NULL && !gdn_module_info_is_module (info)
+      && active != gdn_module_info_get_trapped (info))
+    {
+      gdn_module_info_set_trapped (info, active);
+      g_signal_emit (view, signals[TRAP], 0,
+                     gdn_module_info_get_module_name (info),
+                     gdn_module_info_get_name (info), active);
+    }
+  g_clear_object (&info);
+}
+
+/* What names a procedure in the set of those with traps.  Neither a
+ * module's name nor a symbol's, as text, has a newline in it that
+ * could make two procedures one. */
+static char *
+trap_key (const char *module_name, const char *name)
+{
+  return g_strconcat (module_name, "\n", name, NULL);
+}
+
+/* Marks each of PROCEDURES, a module's, as the set has it. */
+static void
+mark_trapped (GdnModuleView *self, GListModel *procedures)
+{
+  guint n = g_list_model_get_n_items (procedures);
+
+  for (guint i = 0; i < n; i++)
+    {
+      GdnModuleInfo *proc = g_list_model_get_item (procedures, i);
+      char *key = trap_key (gdn_module_info_get_module_name (proc),
+                            gdn_module_info_get_name (proc));
+      gdn_module_info_set_trapped (
+          proc, g_hash_table_contains (self->trapped, key));
+      g_free (key);
+      g_object_unref (proc);
+    }
 }
 
 ////////////////////////////////////////////////////////////////
@@ -442,6 +502,7 @@ apply_procedure_update (gpointer data)
           g_list_store_splice (
               children, 0, g_list_model_get_n_items (G_LIST_MODEL (children)),
               u->procedures->pdata, u->procedures->len);
+          mark_trapped (u->view, G_LIST_MODEL (children));
           g_object_unref (info);
           break;
         }
@@ -487,6 +548,77 @@ scm_set_module_procedures_x (SCM s_self, SCM s_module_name, SCM procs)
   return SCM_UNSPECIFIED;
 }
 
+typedef struct
+{
+  GdnModuleView *view;
+  GHashTable *   trapped; /* the whole new set */
+} TrapUpdate;
+
+static void
+trap_update_free (gpointer data)
+{
+  TrapUpdate *u = data;
+  g_object_unref (u->view);
+  g_hash_table_unref (u->trapped);
+  g_free (u);
+}
+
+/* GTK THREAD: Makes the set of procedures with traps that of the
+ * update, and marks the procedures that are listed to match. */
+static gboolean
+apply_trap_update (gpointer data)
+{
+  TrapUpdate *u = data;
+  GListModel *modules = G_LIST_MODEL (u->view->store);
+  guint       n = g_list_model_get_n_items (modules);
+
+  g_hash_table_unref (u->view->trapped);
+  u->view->trapped = g_hash_table_ref (u->trapped);
+  for (guint i = 0; i < n; i++)
+    {
+      GdnModuleInfo *info = g_list_model_get_item (modules, i);
+      mark_trapped (u->view, G_LIST_MODEL (gdn_module_info_get_children (info)));
+      g_object_unref (info);
+    }
+  return G_SOURCE_REMOVE;
+}
+
+/* True if TRAPS is a vector of #(MODULE-NAME NAME), both strings. */
+static gboolean
+module_traps_p (SCM traps)
+{
+  /* The same shape as a list of modules. */
+  return modules_p (traps);
+}
+
+/* GUILE THREAD: (gdn-set-module-traps! view traps), where TRAPS is a
+ * vector of #(MODULE-NAME NAME): every procedure that has a trap at
+ * its binding, as it now is. */
+static SCM
+scm_set_module_traps_x (SCM s_self, SCM traps)
+{
+  scm_assert_foreign_object_type (scm_module_view_type, s_self);
+  SCM_ASSERT_TYPE (module_traps_p (traps), traps, SCM_ARG2,
+                   "gdn-set-module-traps!", "vector of #(module-name name)");
+
+  TrapUpdate *u = g_new0 (TrapUpdate, 1);
+  size_t      len = scm_c_vector_length (traps);
+
+  u->view = g_object_ref (scm_foreign_object_ref (s_self, 0));
+  u->trapped = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+  for (size_t i = 0; i < len; i++)
+    {
+      SCM   entry = scm_c_vector_ref (traps, i);
+      char *module_name = vector_string_ref (entry, 0);
+      char *name = vector_string_ref (entry, 1);
+      g_hash_table_add (u->trapped, trap_key (module_name, name));
+      free (module_name);
+      free (name);
+    }
+  xgtk_invoke_on_main (apply_trap_update, u, trap_update_free);
+  return SCM_UNSPECIFIED;
+}
+
 void
 gdn_module_view_guile_init (void)
 {
@@ -500,5 +632,8 @@ gdn_module_view_guile_init (void)
                       (scm_t_subr) scm_update_modules_x);
   scm_c_define_gsubr ("gdn-set-module-procedures!", 3, 0, 0,
                       (scm_t_subr) scm_set_module_procedures_x);
-  scm_c_export ("gdn-update-modules!", "gdn-set-module-procedures!", NULL);
+  scm_c_define_gsubr ("gdn-set-module-traps!", 2, 0, 0,
+                      (scm_t_subr) scm_set_module_traps_x);
+  scm_c_export ("gdn-update-modules!", "gdn-set-module-procedures!",
+                "gdn-set-module-traps!", NULL);
 }

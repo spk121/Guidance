@@ -99,6 +99,7 @@ static void     handle_after_sweep (GdnLisp *lisp, gpointer user_data);
 static void     handle_module_view_trap (GdnModuleView *view,
                                          const char *   module_name,
                                          const char *   procedure_name,
+                                         gboolean       set,
                                          gpointer       user_data);
 static void     handle_module_view_expand (GdnModuleView *view,
                                            const char *   module_name,
@@ -419,10 +420,11 @@ static void
 handle_module_view_trap (G_GNUC_UNUSED GdnModuleView *view,
                          const char *                 module_name,
                          const char *                 procedure_name,
+                         gboolean                     set,
                          gpointer                     user_data)
 {
   GdnApplicationWindow *self = user_data;
-  gdn_lisp_request_proc_trap (self->lisp, module_name, procedure_name);
+  gdn_lisp_request_proc_trap (self->lisp, module_name, procedure_name, set);
 }
 
 static void

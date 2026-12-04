@@ -674,6 +674,76 @@ INPUT."
   (check "the breakpoint is pending at first"
          (output-contains? "No code is loaded at pending.scm:10 yet")))
 
+;; The Modules page has a check box for each procedure, which is on
+;; while the procedure has a trap.
+(define-test "traps: the Modules page is told which procedures have one"
+  (define square '("(guile-user)" "square"))
+  (define (set-it)
+    (request '(wake #f) 'add-proc-trap-by-name "(guile-user)" "square"))
+  (define (take-it-off)
+    (request '(wake #f) 'delete-proc-trap-by-name "(guile-user)" "square"))
+  (run-repl
+   (list (load-expression "procs.scm")
+         (set-it)
+         (checkpoint "a procedure with a trap is marked"
+                     (lambda () (equal? (module-traps) (list square)))
+                     '(wake #f))
+         (set-it)
+         (checkpoint "asking again adds no second trap"
+                     (lambda () (= 1 (length (list-traps))))
+                     '(eval "(add-trap-at-procedure-call! square)"))
+         (checkpoint "nor does asking at the prompt"
+                     (lambda () (= 1 (length (list-traps))))
+                     '(wake #f))
+         (lambda ()
+           (push-request! (list 'delete-trap (car (list-traps))))
+           '(wake #f))
+         (checkpoint "deleting the trap on the Traps page takes the mark off"
+                     (lambda () (and (null? (list-traps))
+                                     (null? (module-traps))))
+                     '(wake #f))
+         (set-it)
+         (checkpoint "it can be set again"
+                     (lambda () (equal? (module-traps) (list square)))
+                     '(wake #f))
+         ;; The mark says that the trap exists, not that it is on.
+         (lambda ()
+           (push-request! (list 'disable-trap (car (list-traps))))
+           '(wake #f))
+         (checkpoint "a trap that is switched off is still marked"
+                     (lambda ()
+                       (and (not (trap-enabled? (car (list-traps))))
+                            (equal? (module-traps) (list square))))
+                     '(wake #f))
+         (set-it)
+         (checkpoint "asking for it again neither adds one nor switches it on"
+                     (lambda ()
+                       (and (= 1 (length (list-traps)))
+                            (not (trap-enabled? (car (list-traps))))))
+                     '(wake #f))
+         (take-it-off)
+         (checkpoint "and taken off from the Modules page, though switched off"
+                     (lambda () (and (null? (list-traps))
+                                     (null? (module-traps))))
+                     '(wake #f))
+         (set-it)
+         (checkpoint "a new trap is switched on"
+                     (lambda () (trap-enabled? (car (list-traps))))
+                     '(wake #f))
+         (take-it-off)
+         (take-it-off)
+         (checkpoint "taking off a trap that is not there does nothing"
+                     (lambda () (null? (list-traps)))
+                     '(eval "(add-trap-at-procedure-call! square)"))
+         (checkpoint "a trap made at the prompt is marked too"
+                     (lambda () (and (= 1 (length (list-traps)))
+                                     (equal? (module-traps) (list square))))
+                     '(quit 0))))
+  (check "each trap that was made is reported, and no other"
+         (= 3 (count-occurrences "Breakpoint at square")))
+  (check "nothing is reported as an error"
+         (not (output-contains? "exception"))))
+
 (define-test "traps: disable, enable, and delete"
   (define (first-trap) (car (list-traps)))
   (run-repl

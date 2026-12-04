@@ -34,12 +34,14 @@
             gdn-update-threads!
             gdn-update-modules!
             gdn-set-module-procedures!
+            gdn-set-module-traps!
             ;; Test controls
             set-input-script!
             push-request!
             request-stop!
             request-pause!
             module-procedures
+            module-traps
             last-module-list
             events
             clear-events!
@@ -202,3 +204,20 @@
    procedures)
   (hash-set! *module-procedures* name procedures)
   (log! 'module-procedures name))
+
+;; The procedures with a trap, as last sent: a list of (MODULE NAME).
+(define *module-traps* '())
+
+(define (module-traps)
+  (with-mutex *mutex* *module-traps*))
+
+(define (gdn-set-module-traps! view traps)
+  (unless (and (vector? traps)
+               (every (lambda (entry)
+                        (and (vector? entry) (= 2 (vector-length entry))
+                             (string? (vector-ref entry 0))
+                             (string? (vector-ref entry 1))))
+                      (vector->list traps)))
+    (error "Malformed module traps" traps))
+  (with-mutex *mutex*
+    (set! *module-traps* (map vector->list (vector->list traps)))))
