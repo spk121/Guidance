@@ -748,6 +748,7 @@ the same file again, as after editing it, keeps them."
              ((arguments) (cons 'arguments '()))
              (else entry)))
          *options*))
+  (enter-program-directory!)
   (show-program-source!)
   (say "~&Press Run (F5) to run ~a.~%" (program-name)))
 
@@ -1243,6 +1244,20 @@ again.~%" directory)
         (say-error "~&The program changed the working directory, and \
 ~a cannot be returned to.~%" directory))))
 
+(define (enter-program-directory!)
+  "With --use-program-dir, makes the directory that the program is in
+the working directory, and says so.  This is for when Guidance is
+started from a desktop, which has a working directory of its own
+choosing: a program that opens files by names relative to its own
+directory then finds them."
+  (when (and (option 'use-program-dir?) *program-path*)
+    (let ((directory (dirname *program-path*)))
+      (unless (equal? (false-if-exception (getcwd)) directory)
+        (if (false-if-exception (begin (chdir directory) #t))
+            (say "~&The working directory is ~a.~%" directory)
+            (say-error "~&guidance: cannot make ~a the working \
+directory~%" directory))))))
+
 (define (run-program)
   "Runs the program given on Guidance's command line, under the
 debugger, as Guile would: with its own command line, after loading the
@@ -1301,6 +1316,7 @@ take effect at once."
   (for-each (lambda (message)
               (say-error "guidance: ~a~%" message))
             (option 'errors))
+  (enter-program-directory!)
   (set! %load-path (append (option 'load-path) %load-path))
   (set! %load-compiled-path
     (append (option 'compiled-path) %load-compiled-path))

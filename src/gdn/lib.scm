@@ -119,6 +119,7 @@ program name.  Returns an alist with these keys:
   extensions      file name extensions from -x, in order
   srfis           SRFI numbers from --use-srfi, in order
   fresh-auto-compile?  whether --fresh-auto-compile was given
+  use-program-dir?     whether --use-program-dir was given
   script          the program FILE, or #f
   expression      the program EXPR from -c, or #f
   entry           the FUNCTION from -e: a symbol, an expression such
@@ -135,6 +136,7 @@ ARGS must be a list of strings."
   (define extensions '())
   (define srfis '())
   (define fresh? #f)
+  (define program-dir? #f)
   (define entry #f)
   (define notes '())
   (define errors '())
@@ -154,6 +156,7 @@ ARGS must be a list of strings."
       (extensions . ,(reverse extensions))
       (srfis . ,(reverse srfis))
       (fresh-auto-compile? . ,fresh?)
+      (use-program-dir? . ,program-dir?)
       (script . ,script)
       (expression . ,expression)
       (entry . ,entry)
@@ -205,6 +208,9 @@ ARGS must be a list of strings."
             (loop rest))
            ((string=? arg "--fresh-auto-compile")
             (set! fresh? #t)
+            (loop rest))
+           ((string=? arg "--use-program-dir")
+            (set! program-dir? #t)
             (loop rest))
            ((string-prefix? "--use-srfi=" arg)
             (use-srfis! arg (substring arg (string-length "--use-srfi=")))

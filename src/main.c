@@ -41,6 +41,8 @@ static const char usage[] =
     "  -x EXTENSION   add EXTENSION to the extensions tried when loading\n"
     "  --use-srfi=LIST  import the SRFIs in the comma-separated LIST\n"
     "  --fresh-auto-compile  compile the program even if it is cached\n"
+    "  --use-program-dir  make the directory that FILE is in the working\n"
+    "                 directory\n"
     "  --             stop scanning options; the next argument is FILE\n"
     "  -h, --help     display this help and exit\n"
     "  -v, --version  display version information and exit\n"

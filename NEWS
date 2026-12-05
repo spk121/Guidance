@@ -40,6 +40,14 @@ Not yet released.  What is here is on the master branch.
   Terminal says so; one that the operator changed at the prompt is
   left alone.
 
+* Opening Scheme files from the desktop.  The desktop entry now says
+  that Guidance opens Scheme files, so that a file manager offers it
+  under Open With for a .scm file, and a file dropped on Guidance's
+  icon is opened, where the desktop allows that.  A new option,
+  --use-program-dir, which the desktop entry uses, makes the
+  directory that the program is in the working directory; a desktop
+  otherwise starts programs in a directory of its own choosing.
+
 * Stacks too deep to show.  The Backtrace page shows the innermost
   500 frames of a stack, as before.  When there are more, the list
   now ends with a line of plain text that says how many frames are
