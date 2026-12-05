@@ -8,7 +8,8 @@
 ;;; past the window, and the memory that it takes to do so should be
 ;;; modest, and be given back when the program has ended.  The page
 ;;; shows the innermost 500 frames and no more, so the list ends at
-;;; the frame where `n' is 499.
+;;; the frame where `n' is 499, and a line that says how many frames
+;;; are not shown.
 
 (define depth 1000)
 

@@ -51,6 +51,7 @@
             gdn-binding-readable?
             gdn-parse-command-line
             gdn-get-backtrace
+            frames-omitted
             gdn-object->string
             gdn-get-environment))
 
@@ -266,12 +267,42 @@ Guidance's."
 ;; deep recursion doesn't make them enormous.
 (define %max-backtrace-frames 500)
 
+;; How many frames were left off a list of frames for being beyond
+;; that many, by the list.  A list that is not here had none left off.
+(define %frames-omitted (make-weak-key-hash-table))
+
+(define (frames-omitted frames)
+  "The number of frames of the program that are further out than the
+last of FRAMES, a list from gdn-error-frames or gdn-frame-frames, and
+were left off it because the stack is deeper than a backtrace shows."
+  (hashq-ref %frames-omitted frames 0))
+
+(define (note-frames-omitted! frames n)
+  "Records that N frames were left off FRAMES.  Returns FRAMES."
+  (when (and (pair? frames) (positive? n))
+    (hashq-set! %frames-omitted frames n))
+  frames)
+
 (define (stack->frame-list stack)
   (let loop ((i (1- (min (stack-length stack) %max-backtrace-frames)))
              (frames '()))
     (if (< i 0)
         frames
         (loop (1- i) (cons (stack-ref stack i) frames)))))
+
+(define (stack-frames-omitted stack)
+  "The number of frames of STACK that `stack->frame-list' leaves off
+and a backtrace would otherwise have shown: those beyond the limit,
+less the outermost ones that belong to Guile's libraries or have no
+source file, which are never shown."
+  (let ((limit %max-backtrace-frames))
+    (let loop ((i (1- (stack-length stack))))
+      (cond
+       ((< i limit) 0)
+       ((let ((f (stack-ref stack i)))
+          (or (guile-internal-frame? f) (not (frame-has-source-file? f))))
+        (loop (1- i)))
+       (else (- (1+ i) limit))))))
 
 (define (drop-through-last pred frames)
   "Drops FRAMES up to and including the last frame satisfying PRED.
@@ -302,7 +333,8 @@ frame."
 of frames, innermost first, between the point where the exception was
 raised and the prompt STACK-TAG, without the frames of Guile's exception
 machinery or of the handler itself."
-  (let* ((frames (stack->frame-list (make-stack #t 0 stack-tag)))
+  (let* ((stack (make-stack #t 0 stack-tag))
+         (frames (stack->frame-list stack))
          ;; Everything up to the raise is the handler and its callers.
          (frames (drop-through-last
                   (lambda (f) (eq? (frame-procedure-name f) 'raise-exception))
@@ -310,25 +342,30 @@ machinery or of the handler itself."
          ;; Then drop helpers like `error' and `throw' so the
          ;; innermost frame is the code that raised the exception.
          (user (drop-while guile-internal-frame? frames)))
-    (trim-outer-internal-frames (if (null? user) frames user))))
+    (note-frames-omitted!
+     (trim-outer-internal-frames (if (null? user) frames user))
+     (stack-frames-omitted stack))))
 
 (define (gdn-frame-frames frame stack-tag)
   "Returns the list of frames, innermost first, from FRAME out to the
 prompt STACK-TAG.  FRAME is kept even if it is in Guile's libraries,
 since it may be the subject of a trap."
-  (let ((frames (stack->frame-list (make-stack frame 0 stack-tag))))
+  (let* ((stack (make-stack frame 0 stack-tag))
+         (frames (stack->frame-list stack)))
     (if (null? frames)
         frames
         (let ((outer (trim-outer-internal-frames (cdr frames))))
-          (cons (car frames)
-                ;; If every outer frame is internal, the trim keeps
-                ;; them all; drop them all instead.
-                (if (every (lambda (f)
-                             (or (guile-internal-frame? f)
-                                 (not (frame-has-source-file? f))))
-                           outer)
-                    '()
-                    outer))))))
+          (note-frames-omitted!
+           (cons (car frames)
+                 ;; If every outer frame is internal, the trim keeps
+                 ;; them all; drop them all instead.
+                 (if (every (lambda (f)
+                              (or (guile-internal-frame? f)
+                                  (not (frame-has-source-file? f))))
+                            outer)
+                     '()
+                     outer))
+           (stack-frames-omitted stack))))))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; MODULES AND PROCEDURES
@@ -1194,17 +1231,24 @@ rest."
 gdn-error-frames or gdn-frame-frames, or #f for an empty backtrace.
 TOP-FRAME? should be true if the first frame is the one executing, as
 when the program is paused by a trap.  Returns a vector of backtrace
-entries, as described above."
+entries, as described above.  If the stack is deeper than a backtrace
+shows, so that frames were left off FRAMES, one more element follows
+the entries: #(N), N being the number of frames left off."
   (check-type (or (not frames) (list-of? frame? frames))
               "gdn-get-backtrace" 1 frames)
   (if (and frames (pair? frames))
       (let ((entries
-             (list->vector
-              (cons (frame->backtrace-entry (car frames) top-frame?)
-                    (map (lambda (f) (frame->backtrace-entry f #f))
-                         (cdr frames))))))
-        (name-top-level! entries)
-        entries)
+             (cons (frame->backtrace-entry (car frames) top-frame?)
+                   (map (lambda (f) (frame->backtrace-entry f #f))
+                        (cdr frames))))
+            (omitted (frames-omitted frames)))
+        (if (positive? omitted)
+            ;; The last entry is not the outermost frame, so it is not
+            ;; the top level.
+            (list->vector (append entries (list (vector omitted))))
+            (let ((entries (list->vector entries)))
+              (name-top-level! entries)
+              entries)))
       (vector)))
 
 (define (name-top-level! entries)

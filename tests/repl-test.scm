@@ -588,6 +588,37 @@ in the REPL thread, as the GUI does while a program runs."
                 direct-ms debugged-ms)
         (check "within five times the speed of running it directly"
                (and debugged-ms (< debugged-ms (* 5 (max direct-ms 20)))))))))
+(define (backtrace-last)
+  "The last element of the most recent backtrace."
+  (let ((bt (last-backtrace)))
+    (vector-ref bt (1- (vector-length bt)))))
+
+(define-test "run: a stack too deep to show ends with how many frames are left out"
+  (run-repl
+   (list '(run #f)
+         ;; 601 calls of count-down and the top level make 602 frames.
+         (checkpoint "500 frames are shown, then the number left out"
+                     (lambda ()
+                       (and (= 501 (vector-length (last-backtrace)))
+                            (equal? (backtrace-last) #(102))
+                            (equal? (top-frame-call) "(count-down\n  0)")
+                            (string-prefix?
+                             "(count-down"
+                             (vector-ref (vector-ref (last-backtrace) 499)
+                                         0))))
+                     '(run #f))
+         (checkpoint "a stack that fits has no such element"
+                     (lambda ()
+                       ;; The last call in a file is a tail call, so
+                       ;; the top level has no frame here.
+                       (and (= 11 (vector-length (last-backtrace)))
+                            (equal? (vector-ref (backtrace-last) 0)
+                                    "(count-down\n  10)")))
+                     '(run #f))
+         '(quit 0))
+   (program "deep-break.scm"))
+  (check "returns to the repl afterwards" (eq? (last (modes)) 'repl)))
+
 (define-test "run: recursion without end enters error mode"
   (let ((start (get-internal-real-time)))
     (run-repl

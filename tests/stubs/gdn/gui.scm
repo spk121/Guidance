@@ -131,19 +131,31 @@
 (define (gdn-set-input-mode! window mode)
   (log! 'mode mode))
 
+;; The last element of a backtrace may be #(N), in place of the N
+;; frames that it leaves out.
+(define (omitted-notice? backtrace i)
+  (let ((entry (vector-ref backtrace i)))
+    (and (positive? i)
+         (= i (1- (vector-length backtrace)))
+         (vector? entry)
+         (= 1 (vector-length entry))
+         (exact-integer? (vector-ref entry 0))
+         (positive? (vector-ref entry 0)))))
+
 (define* (gdn-update-backtrace! view frames #:optional top-frame?)
   (let ((backtrace (gdn-get-backtrace frames top-frame?)))
     ;; Check the shape that the C side asserts.
     (vector-for-each
      (lambda (i entry)
-       (unless (and (vector? entry)
+       (unless (or (omitted-notice? backtrace i)
+                   (and (vector? entry)
                     (= 6 (vector-length entry))
                     (string? (vector-ref entry 0))
                     (string? (vector-ref entry 1))
                     (integer? (vector-ref entry 2))
                     (integer? (vector-ref entry 3))
                     (integer? (vector-ref entry 4))
-                    (vector? (vector-ref entry 5)))
+                    (vector? (vector-ref entry 5))))
          (error "Malformed backtrace entry" entry)))
      backtrace)
     (set! *last-backtrace* backtrace)

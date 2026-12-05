@@ -49,20 +49,52 @@
 <interface>
   <template class="GtkColumnViewCell">
     <property name="child">
-      <object class="GtkButton">
-        <signal name="clicked" handler="frame_button_clicked"/>
-        <property name="child">
+      <object class="GtkBox">
+        <child>
+          <object class="GtkButton">
+            <property name="hexpand">True</property>
+            <signal name="clicked" handler="frame_button_clicked"/>
+            <binding name="visible">
+              <lookup name="is-frame" type="GdnFrameInfo">
+                <lookup name="item">GtkColumnViewCell</lookup>
+              </lookup>
+            </binding>
+            <property name="child">
+              <object class="GtkLabel">
+                <property name="xalign">0</property>
+                <property name="width-chars">16</property>
+                <property name="ellipsize">end</property>
+                <binding name="label">
+                  <lookup name="name" type="GdnFrameInfo">
+                    <lookup name="item">GtkColumnViewCell</lookup>
+                  </lookup>
+                </binding>
+              </object>
+            </property>
+          </object>
+        </child>
+        <child>
+          <!-- In place of the button, in the row that ends a
+               backtrace too long to show in full. -->
           <object class="GtkLabel">
+            <property name="hexpand">True</property>
             <property name="xalign">0</property>
-            <property name="width-chars">16</property>
-            <property name="ellipsize">end</property>
+            <property name="wrap">True</property>
+            <property name="margin-start">6</property>
+            <property name="margin-top">6</property>
+            <property name="margin-bottom">6</property>
+            <binding name="visible">
+              <lookup name="is-notice" type="GdnFrameInfo">
+                <lookup name="item">GtkColumnViewCell</lookup>
+              </lookup>
+            </binding>
             <binding name="label">
               <lookup name="name" type="GdnFrameInfo">
                 <lookup name="item">GtkColumnViewCell</lookup>
               </lookup>
             </binding>
           </object>
-        </property>
+        </child>
       </object>
     </property>
   </template>
@@ -84,6 +116,11 @@
     <property name="child">
       <object class="GtkButton">
         <signal name="clicked" handler="location_button_clicked"/>
+        <binding name="visible">
+          <lookup name="is-frame" type="GdnFrameInfo">
+            <lookup name="item">GtkColumnViewCell</lookup>
+          </lookup>
+        </binding>
         <binding name="sensitive">
           <lookup name="has-location" type="GdnFrameInfo">
             <lookup name="item">GtkColumnViewCell</lookup>

@@ -19,6 +19,7 @@
 #define G_LOG_USE_STRUCTURED
 #include "guidance-frame-info.h"
 #include "guidance-binding-info.h"
+#include <glib/gi18n.h>
 
 struct _GdnFrameInfo
 {
@@ -30,6 +31,8 @@ struct _GdnFrameInfo
   int     column;   /**< For a frame, the source location if known */
   int     n_args;
   GPtrArray *bindings; /**< GdnBindingInfo for arguments and locals */
+  gboolean   notice;   /**< Not a frame: NAME says how many frames a
+                            backtrace leaves out */
 };
 
 G_DEFINE_TYPE (GdnFrameInfo, gdn_frame_info, G_TYPE_OBJECT)
@@ -63,6 +66,10 @@ gdn_frame_info_finalize (GObject *object)
  *   "location"      the file's last part and the line, like     string
  *                   "program.scm:120", or "N/A"
  *   "has-location"  whether the source file is known            boolean
+ *   "is-frame"      whether this is a frame                     boolean
+ *   "is-notice"     whether this is, in place of a frame, the   boolean
+ *                   notice that ends a backtrace too long to
+ *                   show in full; "name" is then its text
  */
 enum
 {
@@ -71,6 +78,8 @@ enum
   PROP_FILENAME,
   PROP_LOCATION,
   PROP_HAS_LOCATION,
+  PROP_IS_FRAME,
+  PROP_IS_NOTICE,
   N_PROPS
 };
 
@@ -107,6 +116,12 @@ gdn_frame_info_get_property (GObject *   object,
     case PROP_HAS_LOCATION:
       g_value_set_boolean (value, known);
       break;
+    case PROP_IS_FRAME:
+      g_value_set_boolean (value, !self->notice);
+      break;
+    case PROP_IS_NOTICE:
+      g_value_set_boolean (value, self->notice);
+      break;
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, property_id, pspec);
     }
@@ -128,6 +143,10 @@ gdn_frame_info_class_init (GdnFrameInfoClass *klass)
       g_param_spec_string ("location", NULL, NULL, NULL, flags);
   properties[PROP_HAS_LOCATION] =
       g_param_spec_boolean ("has-location", NULL, NULL, FALSE, flags);
+  properties[PROP_IS_FRAME] =
+      g_param_spec_boolean ("is-frame", NULL, NULL, TRUE, flags);
+  properties[PROP_IS_NOTICE] =
+      g_param_spec_boolean ("is-notice", NULL, NULL, FALSE, flags);
   g_object_class_install_properties (gobj_class, N_PROPS, properties);
 }
 
@@ -147,6 +166,21 @@ frame_info_new_from_scm (SCM frame)
   SCM           s_column;
   SCM           s_n_args;
   SCM           s_bindings;
+
+  if (scm_c_vector_length (frame) == 1)
+    {
+      /* The notice of frames left out. */
+      int n = scm_to_int (scm_c_vector_ref (frame, 0));
+
+      self->notice = TRUE;
+      self->name = g_strdup_printf (
+          ngettext ("%d more frame not shown", "%d more frames not shown",
+                    (unsigned long) n),
+          n);
+      self->filename = g_strdup ("");
+      self->bindings = g_ptr_array_new_with_free_func (g_object_unref);
+      return self;
+    }
 
   s_name = scm_c_vector_ref (frame, 0);
   s_filename = scm_c_vector_ref (frame, 1);
@@ -177,7 +211,9 @@ is_int (SCM x)
 
 /* True if FRAMES is a backtrace as gdn-get-backtrace in (gdn lib)
  * makes it: a vector of #(NAME FILE LINE COLUMN N-ARGS BINDINGS), with
- * BINDINGS as gdn_binding_info_array_scm_p describes.  If it is,
+ * BINDINGS as gdn_binding_info_array_scm_p describes; and, as the last
+ * element only, there may be #(N), N being the number of frames that
+ * the backtrace leaves out.  If it is,
  * gdn_frame_info_array_new_from_scm cannot fail. */
 gboolean
 gdn_frame_info_array_scm_p (SCM frames)
@@ -187,6 +223,10 @@ gdn_frame_info_array_scm_p (SCM frames)
   for (size_t i = 0; i < scm_c_vector_length (frames); i++)
     {
       SCM frame = scm_c_vector_ref (frames, i);
+      if (scm_is_vector (frame) && scm_c_vector_length (frame) == 1
+          && i > 0 && i == scm_c_vector_length (frames) - 1
+          && scm_is_signed_integer (scm_c_vector_ref (frame, 0), 1, G_MAXINT))
+        continue;
       if (!scm_is_vector (frame) || scm_c_vector_length (frame) != 6
           || !scm_is_string (scm_c_vector_ref (frame, 0))
           || !scm_is_string (scm_c_vector_ref (frame, 1))
