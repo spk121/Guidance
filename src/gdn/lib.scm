@@ -341,31 +341,39 @@ machinery or of the handler itself."
                   frames))
          ;; Then drop helpers like `error' and `throw' so the
          ;; innermost frame is the code that raised the exception.
-         (user (drop-while guile-internal-frame? frames)))
+         (user (drop-while guile-internal-frame? frames))
+         (frames (if (null? user) frames user))
+         (omitted (stack-frames-omitted stack)))
+    ;; If frames were left off, the outermost of these is not the
+    ;; outermost of the stack: a library's frame there has the
+    ;; program's frames beyond it, and stays.
     (note-frames-omitted!
-     (trim-outer-internal-frames (if (null? user) frames user))
-     (stack-frames-omitted stack))))
+     (if (positive? omitted) frames (trim-outer-internal-frames frames))
+     omitted)))
 
 (define (gdn-frame-frames frame stack-tag)
   "Returns the list of frames, innermost first, from FRAME out to the
 prompt STACK-TAG.  FRAME is kept even if it is in Guile's libraries,
 since it may be the subject of a trap."
   (let* ((stack (make-stack frame 0 stack-tag))
-         (frames (stack->frame-list stack)))
-    (if (null? frames)
-        frames
-        (let ((outer (trim-outer-internal-frames (cdr frames))))
-          (note-frames-omitted!
-           (cons (car frames)
-                 ;; If every outer frame is internal, the trim keeps
-                 ;; them all; drop them all instead.
-                 (if (every (lambda (f)
-                              (or (guile-internal-frame? f)
-                                  (not (frame-has-source-file? f))))
-                            outer)
-                     '()
-                     outer))
-           (stack-frames-omitted stack))))))
+         (frames (stack->frame-list stack))
+         (omitted (stack-frames-omitted stack)))
+    (cond
+     ((null? frames) frames)
+     ;; If frames were left off, the outermost of these is not the
+     ;; outermost of the stack, and nothing is trimmed from it.
+     ((positive? omitted) (note-frames-omitted! frames omitted))
+     (else
+      (let ((outer (trim-outer-internal-frames (cdr frames))))
+        (cons (car frames)
+              ;; If every outer frame is internal, the trim keeps
+              ;; them all; drop them all instead.
+              (if (every (lambda (f)
+                           (or (guile-internal-frame? f)
+                               (not (frame-has-source-file? f))))
+                         outer)
+                  '()
+                  outer)))))))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; MODULES AND PROCEDURES
