@@ -39,6 +39,7 @@ not run under plain `guile`.
 | `22-escapes.scm` | Leaving early through a continuation, and `dynamic-wind`. |
 | `23-data.scm` | Values of many kinds, to look at: strings, numbers, lists, vectors, a hash table, a circular list. |
 | `24-macros.scm` | Macros of the program's own, and the lines and names of the code they write. |
+| `25-deep-stack.scm` | A stack a thousand frames deep: what the Backtrace page does with it, and what memory it takes. |
 
 `display.scm` is the oldest of them: four lines of output with a
 `_break_` in the middle.
