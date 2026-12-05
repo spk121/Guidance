@@ -1374,6 +1374,24 @@ marked in each, 0 for none, oldest first."
   (check "the option is not taken for the program"
          (not (output-contains? "unrecognized option"))))
 
+(define-test "open: --use-program-dir without a program waits for one"
+  (in-test-dir
+   (lambda ()
+     (run-repl
+      (list (lambda ()
+              (check "the directory is as it was at startup"
+                     (equal? (getcwd) *test-dir*))
+              '(eval "(+ 1 2)"))
+            (request '(wake #f) 'set-program (program "chdir.scm"))
+            (checkpoint "it is the program's once one is opened"
+                        (lambda ()
+                          (equal? (getcwd)
+                                  (string-append *test-dir* "/programs")))
+                        '(quit 0)))
+      "--use-program-dir")))
+  (check "the operator is told, once"
+         (= 1 (count-occurrences "The working directory is "))))
+
 (define-test "run: a program named relatively, after the operator's chdir"
   (in-test-dir
    (lambda ()
