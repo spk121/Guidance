@@ -1123,6 +1123,10 @@ programs, to debug them"))
                 (equal? (ref a 'extensions) '(".ss" ".sls"))
                 (equal? (ref a 'srfis) '(1 26))
                 (null? (ref a 'errors)))))
+  (check "--use-program-dir"
+         (and (ref (parse "--use-program-dir" "f.scm") 'use-program-dir?)
+              (not (ref (parse "f.scm" "--use-program-dir")
+                        'use-program-dir?))))
   (check "a bad SRFI list is reported"
          (equal? (ref (parse "--use-srfi=1,x") 'errors)
                  '("bad SRFI list in --use-srfi=1,x")))
@@ -1347,6 +1351,28 @@ marked in each, 0 for none, oldest first."
   (check "the operator is told, each time"
          (= 2 (count-occurrences
                "The program changed the working directory."))))
+
+(define-test "run: --use-program-dir runs the program in its own directory"
+  (in-test-dir
+   (lambda ()
+     (run-repl
+      (list (lambda ()
+              (check "the directory is the program's before the run"
+                     (equal? (getcwd)
+                             (string-append *test-dir* "/programs")))
+              '(run #f))
+            (checkpoint "and after it"
+                        (lambda ()
+                          (equal? (getcwd)
+                                  (string-append *test-dir* "/programs")))
+                        '(quit 0)))
+      "--use-program-dir" "programs/chdir.scm")))
+  (check "the operator is told"
+         (output-contains?
+          (string-append "The working directory is " *test-dir* "/programs.")))
+  (check "the program starts there" (output-contains? "started in programs"))
+  (check "the option is not taken for the program"
+         (not (output-contains? "unrecognized option"))))
 
 (define-test "run: a program named relatively, after the operator's chdir"
   (in-test-dir

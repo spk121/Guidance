@@ -113,7 +113,8 @@ the same file again keeps them.  The
 menu also has the keyboard shortcuts (Ctrl+?), About, and Quit
 (Ctrl+Q).
 
-These options are a subset of Guile's:
+These options are a subset of Guile's, but for `--use-program-dir`,
+which is Guidance's own:
 
 | Option         | Meaning                                                    |
 |----------------|------------------------------------------------------------|
@@ -126,6 +127,7 @@ These options are a subset of Guile's:
 | `-x EXTENSION` | Add EXTENSION to the file name extensions tried when loading. |
 | `--use-srfi=LIST` | Import the SRFIs in the comma-separated LIST, such as `1,26`. |
 | `--fresh-auto-compile` | Compile the program even if a compiled copy is cached. |
+| `--use-program-dir` | Make the directory that FILE is in the working directory.  The desktop entry uses this. |
 | `--`           | Stop scanning options; the next argument is FILE.          |
 | `-h`, `--help` | Display help and exit.                                     |
 | `-v`, `--version` | Display version information and exit.                   |
