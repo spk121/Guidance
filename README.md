@@ -204,7 +204,8 @@ Pages
 - **Backtrace**: the stack of the paused program, innermost first.
   Clicking a frame shows its variables, and makes it the frame in
   which expressions are evaluated.  Clicking a frame's location shows
-  it on the Source page.
+  it on the Source page.  At most 500 frames are shown; if the stack
+  is deeper, the list ends with the number of frames left out.
 - **Source**: the source of the paused program, which follows it as it
   pauses.  The margin shows the line numbers, and a red dot on lines
   with a breakpoint (a ring if it is switched off).  Clicking a line in

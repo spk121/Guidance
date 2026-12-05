@@ -40,6 +40,12 @@ Not yet released.  What is here is on the master branch.
   Terminal says so; one that the operator changed at the prompt is
   left alone.
 
+* Stacks too deep to show.  The Backtrace page shows the innermost
+  500 frames of a stack, as before.  When there are more, the list
+  now ends with a line of plain text that says how many frames are
+  not shown.  It used to stop without a sign that anything was
+  missing.
+
 0.2.1 (2026-12-03), an alpha release
 ------------------------------------
 

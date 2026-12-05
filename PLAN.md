@@ -373,7 +373,8 @@ Phase 2 notes:
   does not change the program.  Which locals exist at a given point is
   up to Guile's liveness information; for example, a variable's last
   use may already have consumed it.
-- Backtraces show at most 500 frames.
+- Backtraces show at most 500 frames, and then say how many more
+  there are.
 - Requests are handled with asyncs blocked, so that a burst of them
   (as from the Modules page) cannot nest and starve the program.
 - Breakpoint lines are marked in the Source page's margin (see the

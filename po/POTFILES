@@ -5,3 +5,4 @@ src/gtk/guidance-window.ui
 src/gtk/shortcuts-window.ui
 src/gtk/source-view.ui
 src/guidance-application-window.c
+src/guidance-frame-info.c
