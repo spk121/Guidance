@@ -22,7 +22,7 @@ jobs:
             setup-options: -Db_sanitize=address,undefined
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Install dependencies
         run: |
