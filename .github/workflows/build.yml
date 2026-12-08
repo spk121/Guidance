@@ -50,7 +50,7 @@ jobs:
 
       - name: Upload the test log
         if: failure()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: testlog (${{ matrix.name }})
           path: _build/meson-logs/testlog.txt
